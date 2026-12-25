@@ -210,6 +210,12 @@ def main():
     import exp_fp8_mxfp4_bridge_proof
     exp_fp8_mxfp4_bridge_proof.prove_all_fp8_mxfp4_bridge()
 
+    # 14. 0xA0-Zero GF(2^4) Theorem (UNSAT) & 32-Wide Constant-Time GF(2^8) / AES / SM4 Suite + Universal 0x70 Compiler
+    import exp_gf256_aes_proof
+    exp_gf256_aes_proof.prove_all_gf256_aes()
+    import forge_lut
+    forge_lut.demo_compiler()
+
 
 if __name__ == "__main__":
     main()

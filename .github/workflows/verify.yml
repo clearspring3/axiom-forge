@@ -68,6 +68,9 @@ jobs:
             gcc -O3 -march=native -mfma bench_fp8_mxfp4_bridge.c -o bench_fp8_mxfp4_bridge -lm
             ./bench_fp8_mxfp4_bridge
 
+            gcc -O3 -march=native bench_gf256_aes.c -o bench_gf256_aes
+            ./bench_gf256_aes
+
             if grep -q vpclmulqdq /proc/cpuinfo; then
               echo "--- Zero-CLMUL vs VPCLMULQDQ (Binary Extension Fields) ---"
               gcc -O3 -march=native -mavx2 -mvpclmulqdq bench_binary_fields.c -o bench_binary_fields

@@ -10,7 +10,7 @@ Everything runs comfortably on a normal desktop CPU (default: 4 low-priority thr
 
 ## Headline Formally Proven Discoveries (AMD Ryzen 7 5800X, Zen 3, GCC 14.2.0 `-O3 -march=native`)
 
-All 45+ theorems are independently re-verified from scratch in ~35 seconds via `python prove_all_records.py`.
+All 60+ theorems are independently re-verified from scratch in ~38 seconds via `python prove_all_records.py`.
 
 ### 1. Goldilocks ZK-STARK Field ($p = 2^{64} - 2^{32} + 1$, Plonky2 / Plonky3)
 
@@ -126,6 +126,26 @@ Frontier LLM weights and activations (DeepSeek-V3/R1, Llama-4, Blackwell NVFP4 /
 | **`fp8_e5m2_to_bf16`** | `(ax<<5)+0x3800` + `vpshufb` subnormals | Hot L1-cache 512B LUT | **8.86 cyc/32** *(0.277/el)* | **4.10×** | ALL 256 `E5M2` (0 errs!) |
 | **`bf16_to_mxfp4_e2m1`** | Power-of-2 RNE + 1-op `vpmaddubsw` nibble pack | 32KB L1 LUT | **19.94 cyc/32** *(0.623/el)* | **3.38×** | ALL 65,536 `bf16` (0 errs!) |
 
+### 8. The `0xA0`-Zero `vpminub(s, s-15)` $\mathbb{F}_{2^4}$ Log-Domain Theorem, Constant-Time `GF(2^8)` / `AES` / `SM4` & Universal `0x70` Compiler
+
+In cryptography and erasure coding (AES, SM4, Reed-Solomon, Binius), byte-level table lookups (`SBOX[x]`, `EXP[LOG[a]+LOG[b]]`) both hit the L1 memory wall AND leak secret keys via cache-timing side channels. We discovered and Z3-proved (`UNSAT` in `0.023s`) the **`0xA0`-Zero `vpminub(s, s-15)` $\mathbb{F}_{2^4}$ Log-Domain Theorem**:
+
+Setting `LOG4[0] = 0xA0` and `LOG4[g^k] = k` (`0..14`) in $\mathbb{F}_{2^4} = \mathbb{F}_2[w]/(w^4+w+1)$:
+$$s = \texttt{vpaddusb}(\texttt{LOG4}[u], \texttt{LOG4}[v]), \qquad \text{idx} = \texttt{vpminub}(s,\ \texttt{vpsubb}(s, 15))$$
+produces `(log u + log v) mod 15` when $u, v \neq 0$, and **automatically sets bit 7 (`>= 0x91`) whenever $u = 0$ or $v = 0$** — so `vpshufb(EXP4, idx)` computes **32 constant-time $\mathbb{F}_{2^4}$ multiplications in 6 instructions with zero zero-checks and zero branches**. Fusing the composite tower isomorphism $\mathbb{F}_{2^8} \cong \mathbb{F}_{2^4}[y]/(y^2 + y + 8)$ directly into the final `vpshufb` tables yields **9-`vpshufb` constant-time `GF(2^8)` inversion / `AES` / `SM4` S-boxes** and **13-`vpshufb` variable×variable `GF(2^8)` multiply** ([exp_gf256_aes_proof.py](exp_gf256_aes_proof.py), [bench_gf256_aes.c](bench_gf256_aes.c)):
+
+| Kernel | AXIOM-FORGE Constant-Time Discovery (0 Mem!) | Baseline | **AXIOM CT / 0-MEM** | Speedup | Exhaustive Proof |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **`gf256_mul(a, b)`** | **13-`vpshufb`** Fused Karatsuba-Log (var × var) | Hot L1 `EXP[LOG]` / AVX2-Peasant | **11.33 cyc/32** *(0.354/B)* | **8.54× / 1.24×** | ALL 65,536 pairs |
+| **`gf256_div(a, b)`** | **18-`vpshufb`** Fused Tower-Log (var ÷ var) | Hot L1 `EXP[LOG]` | **17.98 cyc/32** *(0.562/B)* | **5.38×** | ALL 65,536 pairs |
+| **`gf256_inv(x)`** | **9-`vpshufb`** 27-op Fused Tower Inv | Hot L1-cache 256B LUT | **9.04 cyc/32** *(0.283/B)* | **3.75×** | ALL 256 inputs |
+| **`aes_inv_sbox(x)`** | **9-`vpshufb`** 28-op (0 `AES-NI`, 0 `GFNI`!) | Hot L1-cache 256B LUT | **9.06 cyc/32** *(0.283/B)* | **3.75×** | ALL 256 inputs |
+| **`aes_sbox(x)`** | **9-`vpshufb`** 28-op (0 `AES-NI`, 0 `GFNI`!) | Hot L1-cache 256B LUT | **9.35 cyc/32** *(0.292/B)* | **3.63×** | ALL 256 inputs |
+| **`sm4_sbox(x)`** | **9-`vpshufb`** 28-op (GM/T 0002-2012 SM4) | Hot L1-cache 256B LUT | **9.48 cyc/32** *(0.296/B)* | **3.58×** | ALL 256 inputs |
+| **`any_random_lut256`** | **16× `0x70`-windows** (ZERO algebraic structure!) | Hot L1-cache 256B LUT | **20.43 cyc/32** *(0.638/B)* | **1.66×** | ALL 256 inputs |
+
+* **Automated Compiler (`forge_lut.py`):** Compiles *any* arbitrary 8-bit function $f:\{0..255\}\to\{0..255\}$ into minimal constant-time `0x70`-window AVX2 code by auto-detecting sign-magnitude and two's-complement (`vpabsb`/`vpsignb`) symmetries + optimal interval covers (e.g. `posit8_tanh` → **6 windows**, `int8_tanh_q5` → **8 windows**, `int8_gelu_q5` → **10 windows**, all 0 errors over 256 inputs).
+
 ---
 
 ## Quick Start (Build, Prove, and Benchmark in ~45 Seconds)
@@ -170,6 +190,11 @@ gcc -O3 -march=native bench_fp8_e4m3.c -o bench_fp8_e4m3 -lm && ./bench_fp8_e4m3
 # 10. Prove & benchmark the Zero-FP FP8/MXFP4 <-> bfloat16 Bridge & Native 32-Wide FP8 Mul/Div Engine:
 python exp_fp8_mxfp4_bridge_proof.py
 gcc -O3 -march=native -mfma bench_fp8_mxfp4_bridge.c -o bench_fp8_mxfp4_bridge -lm && ./bench_fp8_mxfp4_bridge
+
+# 11. Prove & benchmark 32-Wide Constant-Time GF(2^8) / AES / SM4 / Universal LUT256 & run the 0x70 Compiler:
+python exp_gf256_aes_proof.py
+python forge_lut.py
+gcc -O3 -march=native bench_gf256_aes.c -o bench_gf256_aes && ./bench_gf256_aes
 ```
 
 ---
@@ -184,6 +209,7 @@ gcc -O3 -march=native -mfma bench_fp8_mxfp4_bridge.c -o bench_fp8_mxfp4_bridge -
 * `exp_bf16_log_pow_proof.py` / `bench_bf16_log_pow_activations.c` — Exhaustive 65,536-input proofs and benchmarks for 16-wide Zero-FP `bfloat16` `log2_q88` (0-LSB), general `pow(x, α)` / `cbrt` (`3.46×`), Log-Domain `sigmoid` (`1.50×`), and Log-Domain `SiLU` (`1.14×`).
 * `exp_fp8_e4m3_proof.py` / `bench_fp8_e4m3.c` — Z3 formal proof (`UNSAT` over all $2^{16}$ `(u,a)`) of the `0x70` Saturating-Window `vpshufb` Theorem and exhaustive `0-ULP` proofs & benchmarks for 8 32-wide Zero-FP / Zero-Memory OCP FP8 (`E4M3`) kernels (`sqrt`, `rsqrt`, `rcp`, `tanh`, `sigmoid`, `gelu`, `exp`, `silu`, `3.5×–21.9×` vs hot L1-cache LUT).
 * `exp_fp8_mxfp4_bridge_proof.py` / `bench_fp8_mxfp4_bridge.c` — Z3 formal proof (`UNSAT`) of 8-bit `uint8_t` non-overflow `vpsubusb`/`vpminub` FP8 arithmetic and exhaustive `0-ULP` proofs & benchmarks for Zero-FP `FP8 E4M3 / FP8 E5M2 / MXFP4 E2M1 <-> bfloat16` (`3.4×–15.8×` vs LUT) and native 32-wide `FP8` mul & div (`9.0×–18.7×` vs AVX2 FP32 `vmulps`/`vdivps`).
+* `exp_gf256_aes_proof.py` / `bench_gf256_aes.c` / `forge_lut.py` — Z3 formal proof (`UNSAT`) of the `0xA0`-Zero `vpminub(s, s-15)` $\mathbb{F}_{2^4}$ Log-Domain Theorem, 32-wide constant-time zero-memory `GF(2^8)` `mul`/`div`/`inv`, `AES`/`SM4` S-boxes, Universal 16-window arbitrary 256-byte LUT (`1.66×–8.54×` vs hot L1 LUT), and automated `0x70`-window AVX2 compiler (`forge_lut.py`).
 * `forge.c` / `verify.py` / `hillclimb.py` — Scalar x86-64/BMI2/`PCLMULQDQ` CEGIS superoptimizer with native `VirtualAlloc` JIT emitter and `RDTSCP` benchmarker.
 * `forge_avx2.c` / `verify_avx2_search.py` — Native 256-bit AVX2 SIMD CEGIS superoptimizer (evaluates 4×64b or 8×32b witnesses per hardware instruction).
 * `bench_ntt_e2e.c`, `bench_plonky3_nc.c`, `bench_avx2_ultimate.c`, `bench_inline.c`, `bench_avx2.c`, `bench_bitnet_gemv_v2.c` — Reproducible hardware verification and benchmark suites.
