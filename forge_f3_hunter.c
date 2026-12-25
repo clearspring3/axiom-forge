@@ -94,7 +94,7 @@ static inline uint64_t f3_hash(F3Vec a) {
     return h ^ (h >> 29);
 }
 
-#define MAX_R 200
+#define MAX_R 250
 
 typedef struct {
     int R;
@@ -223,6 +223,23 @@ static inline int f3_flip_reduces(const F3Scheme *s, int i, int j, int axis, int
     return 0;
 }
 
+static int f3_reduce_around(F3Scheme *s, int a, int b) {
+    int targets[2] = { a, b };
+    for (int t = 0; t < 2; t++) {
+        int i = targets[t];
+        if (i < 0 || i >= s->R) continue;
+        uint64_t hui = s->hu[i], hvi = s->hv[i], hwi = s->hw[i];
+        for (int j = 0; j < s->R; j++) {
+            if (j == i) continue;
+            int eu = (hui == s->hu[j]) && f3_eq(s->u[i], s->u[j]);
+            int ev = (hvi == s->hv[j]) && f3_eq(s->v[i], s->v[j]);
+            int ew = (hwi == s->hw[j]) && f3_eq(s->w[i], s->w[j]);
+            if (eu + ev + ew >= 2) return f3_reduce(s);
+        }
+    }
+    return 0;
+}
+
 static int f3_step(F3Scheme *s, uint64_t *rng, int greedy) {
     F3Edge edges[MAX_R * 24];
     int ne = 0, R = s->R;
@@ -258,7 +275,8 @@ static int f3_step(F3Scheme *s, uint64_t *rng, int greedy) {
     int sig = (xorshift64(rng) & 1ULL) ? 1 : -1;
     int oldR = s->R;
     f3_try_flip(s, i, j, e.axis, dir, sig);
-    return (oldR - s->R) + f3_reduce(s);
+    int extra = (s->R < oldR) ? f3_reduce(s) : f3_reduce_around(s, i, j);
+    return (oldR - s->R) + extra;
 }
 
 static int f3_plus(F3Scheme *s, uint64_t *rng) {
@@ -268,6 +286,7 @@ static int f3_plus(F3Scheme *s, uint64_t *rng) {
         int j = (int)(xorshift64(rng) % (uint64_t)(s->R - 1)); if (j >= i) j++;
         int axis = (int)(xorshift64(rng) % 3ULL);
         int sig = (xorshift64(rng) & 1ULL) ? 1 : -1;
+        int sig2 = (xorshift64(rng) & 1ULL) ? 1 : -1;
         int rel = (s->sgn[i] == s->sgn[j]) ? 1 : -1;
         F3Vec fi = (axis == 0) ? s->u[i] : (axis == 1 ? s->v[i] : s->w[i]);
         F3Vec fj = (axis == 0) ? s->u[j] : (axis == 1 ? s->v[j] : s->w[j]);
@@ -278,8 +297,9 @@ static int f3_plus(F3Scheme *s, uint64_t *rng) {
         F3Vec g2j = (ax2 == 0) ? s->u[j] : (ax2 == 1 ? s->v[j] : s->w[j]);
         F3Vec g3i = (ax3 == 0) ? s->u[i] : (ax3 == 1 ? s->v[i] : s->w[i]);
         F3Vec g3j = (ax3 == 0) ? s->u[j] : (ax3 == 1 ? s->v[j] : s->w[j]);
-        F3Vec ng2j = f3_add(g2j, g2i);
-        F3Vec ng3k = (sig * rel > 0) ? f3_sub(g3i, g3j) : f3_add(g3i, g3j);
+        /* s_i*sig*g2i*g3i + s_j*g2j*g3j = s_j*(g2j + sig2*g2i)*g3j + s_i*sig*g2i*(g3i - sig*sig2*rel*g3j) */
+        F3Vec ng2j = (sig2 > 0) ? f3_add(g2j, g2i) : f3_sub(g2j, g2i);
+        F3Vec ng3k = (sig * sig2 * rel > 0) ? f3_sub(g3i, g3j) : f3_add(g3i, g3j);
         int sc2 = f3_canon(&ng2j), sc3 = f3_canon(&ng3k);
         if (!sc2 || !sc3) continue;
         int k = s->R++; f3_copy_term(s, k, s, i);
@@ -359,6 +379,163 @@ static int f3_add_cost(const F3Scheme *s) {
         if (nw > 1) c += nw - 1;
     }
     return c;
+}
+
+static int sym_pack(int i, int j, int n) {
+    int i2 = (i < j) ? i : j, j2 = (i < j) ? j : i;
+    return (i2 * (2 * n - i2 - 1)) / 2 + j2;
+}
+
+static int skew_pack(int i, int j, int n) {
+    int i2 = (i < j) ? i : j, j2 = (i < j) ? j : i;
+    return (i2 * (2 * n - i2 - 1)) / 2 + (j2 - i2 - 1);
+}
+
+static int struct_dim(char st, int n) {
+    if (st == 'g') return n * n;
+    if (st == 'k') return n * (n - 1) / 2;
+    return n * (n + 1) / 2; /* u, l, s, w */
+}
+
+static int left_policy(char st, int i, int j, int n, int *alpha, int *sgn) {
+    if (st == 'g') { *alpha = i * n + j; *sgn = 1; return 1; }
+    if (st == 'u') { *alpha = sym_pack(i, j, n); *sgn = 1; return j >= i; }
+    if (st == 'l') { *alpha = sym_pack(i, j, n); *sgn = 1; return j <= i; }
+    if (st == 's') { *alpha = sym_pack(i, j, n); *sgn = 1; return 1; }
+    if (st == 'k') { if (i == j) return 0; *alpha = skew_pack(i, j, n); *sgn = (i < j) ? 1 : -1; return 1; }
+    if (st == 'w') { *alpha = sym_pack(i, j, n); *sgn = (i <= j) ? 1 : -1; return 1; }
+    return 0;
+}
+
+static int right_policy(char st, int j, int k, int n, int *beta, int *sgn) {
+    if (st == 'g') { *beta = j * n + k; *sgn = 1; return 1; }
+    if (st == 'u') { *beta = sym_pack(j, k, n); *sgn = 1; return j <= k; }
+    if (st == 'l') { *beta = sym_pack(j, k, n); *sgn = 1; return j >= k; }
+    if (st == 's') { *beta = sym_pack(j, k, n); *sgn = 1; return 1; }
+    if (st == 'k') { if (j == k) return 0; *beta = skew_pack(j, k, n); *sgn = (j < k) ? 1 : -1; return 1; }
+    if (st == 'w') { *beta = sym_pack(j, k, n); *sgn = (j <= k) ? 1 : -1; return 1; }
+    return 0;
+}
+
+/* Build any structured n x n matrix multiplication tensor matching khoruzhii/flip-cpd generator.py.
+ * target syntax: "<op><n>", e.g. kk5, sk5, ss5, sw5, ww5, uk5, us5, kt5, sg4, kk4, etc. */
+static int build_struct_mm_seed(F3Scheme *s, const char *target, int8_t **T_out) {
+    if (strlen(target) != 3) return 0;
+    char op0 = target[0], op1 = target[1];
+    int n = target[2] - '0';
+    if (n < 2 || n > 8) return 0;
+    const char *valid_st = "gulskw";
+    if (!strchr(valid_st, op0)) return 0;
+    int is_t = (op1 == 't');
+    if (!is_t && !strchr(valid_st, op1)) return 0;
+
+    int da = struct_dim(op0, n);
+    int db = is_t ? da : struct_dim(op1, n);
+    int packed_c = is_t || (op0 == 'u' && op1 == 'u');
+    int dc = packed_c ? (n * (n + 1) / 2) : (n * n);
+    if (da > 64 || db > 64 || dc > 64) {
+        fprintf(stderr, "Target %s dims (%d,%d,%d) exceed 64-trit limit!\n", target, da, db, dc);
+        return 0;
+    }
+
+    memset(s, 0, sizeof(*s));
+    s->da = da; s->db = db; s->dc = dc; s->R = 0;
+    int sz = da * db * dc;
+    int8_t *T = (int8_t *)calloc((size_t)sz, 1);
+
+    if (is_t) {
+        for (int i = 0; i < n; i++) {
+            for (int k = i; k < n; k++) {
+                int gamma = sym_pack(i, k, n);
+                for (int j = 0; j < n; j++) {
+                    int a, sa, b, sb;
+                    if (!left_policy(op0, i, j, n, &a, &sa)) continue;
+                    if (!left_policy(op0, k, j, n, &b, &sb)) continue;
+                    T[(a * db + b) * dc + gamma] += (int8_t)(sa * sb);
+                }
+            }
+        }
+    } else {
+        for (int i = 0; i < n; i++) {
+            for (int k = 0; k < n; k++) {
+                if (packed_c && i > k) continue;
+                int gamma = packed_c ? sym_pack(i, k, n) : (i * n + k);
+                for (int j = 0; j < n; j++) {
+                    int a, sa, b, sb;
+                    if (!left_policy(op0, i, j, n, &a, &sa)) continue;
+                    if (!right_policy(op1, j, k, n, &b, &sb)) continue;
+                    T[(a * db + b) * dc + gamma] += (int8_t)(sa * sb);
+                }
+            }
+        }
+    }
+
+    for (int a = 0; a < da; a++) {
+        for (int b = 0; b < db; b++) {
+            for (int c = 0; c < dc; c++) {
+                int v = ((T[(a * db + b) * dc + c] % 3) + 3) % 3;
+                if (v == 0) continue;
+                if (s->R >= MAX_R) {
+                    fprintf(stderr, "Schoolbook seed for %s exceeds MAX_R=%d!\n", target, MAX_R);
+                    free(T);
+                    return 0;
+                }
+                int r = s->R++;
+                s->u[r] = f3_set_bit(f3_zero(), a, 1);
+                s->v[r] = f3_set_bit(f3_zero(), b, 1);
+                s->w[r] = f3_set_bit(f3_zero(), c, 1);
+                s->sgn[r] = (v == 1) ? 1 : -1;
+                f3_canon_term(s, r);
+            }
+        }
+    }
+    f3_reduce(s);
+    *T_out = T;
+    return 1;
+}
+
+static uint64_t f3_scheme_sig(const F3Scheme *s) {
+    uint64_t h = (uint64_t)s->R * 0x9E3779B97F4A7C15ULL;
+    for (int r = 0; r < s->R; r++) {
+        uint64_t th = s->hu[r] ^ (s->hv[r] * 0xBF58476D1CE4E5B9ULL) ^ (s->hw[r] * 0x94D049BB133111EBULL);
+        if (s->sgn[r] < 0) th ^= 0xD1B54A32D192ED03ULL;
+        h += th ^ (th >> 23);
+    }
+    return h;
+}
+
+static int load_f3_json_seed(F3Scheme *s, const char *path) {
+    FILE *f = fopen(path, "r");
+    if (!f) { fprintf(stderr, "Cannot open seed json: %s\n", path); return 0; }
+    fseek(f, 0, SEEK_END); long sz = ftell(f); rewind(f);
+    char *buf = (char *)malloc((size_t)sz + 1);
+    if (!buf) { fclose(f); return 0; }
+    size_t nr = fread(buf, 1, (size_t)sz, f); buf[nr] = 0; fclose(f);
+    char *p = strstr(buf, "\"terms\"");
+    if (!p) { free(buf); return 0; }
+    p = strchr(p, '['); if (p) p++;
+    s->R = 0;
+    while (p && *p && s->R < MAX_R) {
+        while (*p && *p != '[' && *p != ']') p++;
+        if (*p != '[') break;
+        p++;
+        int sg = (int)strtol(p, &p, 10);
+        s->u[s->R] = f3_zero(); s->v[s->R] = f3_zero(); s->w[s->R] = f3_zero();
+        s->sgn[s->R] = (sg >= 0) ? 1 : -1;
+        p = strchr(p, '['); if (!p) break; p++;
+        for (int i = 0; i < s->da; i++) { int v = (int)strtol(p, &p, 10); if (v) s->u[s->R] = f3_set_bit(s->u[s->R], i, v); if (*p == ',') p++; }
+        p = strchr(p, '['); if (!p) break; p++;
+        for (int i = 0; i < s->db; i++) { int v = (int)strtol(p, &p, 10); if (v) s->v[s->R] = f3_set_bit(s->v[s->R], i, v); if (*p == ',') p++; }
+        p = strchr(p, '['); if (!p) break; p++;
+        for (int i = 0; i < s->dc; i++) { int v = (int)strtol(p, &p, 10); if (v) s->w[s->R] = f3_set_bit(s->w[s->R], i, v); if (*p == ',') p++; }
+        f3_canon_term(s, s->R);
+        if (s->sgn[s->R] != 0) s->R++;
+        p = strchr(p, ']'); if (p) p++;
+        p = strchr(p, ']'); if (p) p++;
+    }
+    free(buf);
+    f3_reduce(s);
+    return s->R > 0;
 }
 
 static void build_mm_seed(F3Scheme *s, int M, int N, int P, int8_t **T_out) {
@@ -481,10 +658,27 @@ static void build_cd_seed(F3Scheme *s, int dim, int8_t **T_out) {
     }
 }
 
+#define MAX_CANDS 24
 typedef struct {
     int tid; F3Scheme start; int target_r; double max_sec; clock_t t0; uint64_t user_seed;
     F3Scheme best; int best_add; uint64_t flips;
+    F3Scheme cands[MAX_CANDS]; uint64_t cand_sigs[MAX_CANDS]; int n_cands;
 } F3Worker;
+
+static void worker_record_cand(F3Worker *wa, const F3Scheme *s) {
+    if (s->R < wa->best.R) {
+        wa->n_cands = 0;
+    } else if (s->R > wa->best.R) {
+        return;
+    }
+    uint64_t sig = f3_scheme_sig(s);
+    for (int i = 0; i < wa->n_cands; i++) if (wa->cand_sigs[i] == sig) return;
+    if (wa->n_cands < MAX_CANDS) {
+        wa->cands[wa->n_cands] = *s;
+        wa->cand_sigs[wa->n_cands] = sig;
+        wa->n_cands++;
+    }
+}
 
 static volatile int G_STOP = 0;
 static volatile int G_BEST_R = 999;
@@ -504,57 +698,73 @@ static void *f3_worker(void *arg)
     F3Worker *wa = (F3Worker *)arg;
     uint64_t rng = 0x9E3779B97F4A7C15ULL ^ ((uint64_t)(wa->tid + 1) * 0xBF58476D1CE4E5B9ULL) ^ (wa->user_seed * 0x94D049BB133111EBULL);
     wa->best = wa->start; wa->best_add = f3_add_cost(&wa->best); wa->flips = 0;
-    F3Scheme *pool = (F3Scheme *)malloc(64 * sizeof(F3Scheme));
+    wa->n_cands = 0; worker_record_cand(wa, &wa->best);
+    F3Scheme *pool = (F3Scheme *)malloc(128 * sizeof(F3Scheme));
     int pn = 1; pool[0] = wa->start;
 
     for (int path = 0; !G_STOP; path++) {
-        if ((path & 7) == 0 && ((double)(clock() - wa->t0) / CLOCKS_PER_SEC) >= wa->max_sec) { G_STOP = 1; break; }
-        if (G_BEST_R < wa->best.R) {
+        if (((double)(clock() - wa->t0) / CLOCKS_PER_SEC) >= wa->max_sec) { G_STOP = 1; break; }
+        if (wa->tid < 3 && G_BEST_R < wa->best.R) {
             glock();
-            if (G_BEST.R < wa->best.R) { wa->best = G_BEST; wa->best_add = f3_add_cost(&wa->best); pool[0] = wa->best; pn = 1; }
+            if (G_BEST.R < wa->best.R) { wa->best = G_BEST; wa->best_add = f3_add_cost(&wa->best); wa->n_cands = 0; worker_record_cand(wa, &wa->best); pool[0] = wa->best; pn = 1; }
             gunlock();
         }
-        F3Scheme cur = (path % 6 == 0) ? wa->best : pool[xorshift64(&rng) % (uint64_t)pn];
-        int no_g = 0;
-        if (path > 0 && (path % 3 == 0) && cur.R <= wa->best.R + 1) {
-            if (f3_plus(&cur, &rng)) no_g = 30;
+        F3Scheme cur = (path % 8 == 0) ? wa->best : pool[xorshift64(&rng) % (uint64_t)pn];
+        int bridge_steps = 0;
+        /* Periodically kick UP by +1 or +2 with NO greedy snap-back so we can tunnel across saddles! */
+        if (path > 0 && (path % 2 == 0)) {
+            int kicks = (path % 6 == 0) ? 2 : 1;
+            for (int kk = 0; kk < kicks && cur.R <= wa->best.R + 2; kk++) {
+                if (f3_plus(&cur, &rng)) bridge_steps = 4000;
+            }
         }
         int stall = 0, pu = 0;
-        for (int st = 0; st < 4000 && !G_STOP; st++) {
-            int g = (no_g == 0) && ((st & 7) == 0);
-            if (no_g > 0) no_g--;
+        for (int st = 0; st < 50000 && !G_STOP; st++) {
+            if ((st & 4095) == 0 && ((double)(clock() - wa->t0) / CLOCKS_PER_SEC) >= wa->max_sec) { G_STOP = 1; break; }
+            /* NEVER greedy-collapse while above best.R during bridge exploration; DO greedy-check at best.R! */
+            int g = 0;
+            if (cur.R <= wa->best.R) {
+                g = ((st & 15) == 0);
+            } else if (bridge_steps > 0) {
+                bridge_steps--;
+            } else {
+                g = ((st & 63) == 0);
+            }
             int drop = f3_step(&cur, &rng, g);
             wa->flips++;
             if (drop < 0) {
-                if (pu < 8 && cur.R <= wa->best.R + 2) {
+                if (pu < 8 && cur.R <= wa->best.R + 3) {
                     if (!f3_plus(&cur, &rng)) break;
-                    pu++; stall = 0; no_g = 30;
+                    pu++; stall = 0; bridge_steps = 3000;
                 } else break;
             } else if (drop > 0) {
                 stall = 0;
                 if (cur.R < wa->best.R) {
                     wa->best = cur; wa->best_add = f3_add_cost(&cur);
+                    wa->n_cands = 0; worker_record_cand(wa, &cur);
                     pool[0] = cur; pn = 1;
                     glock();
                     if (cur.R < G_BEST_R) {
                         G_BEST_R = cur.R; G_BEST = cur;
-                        printf("    [F3 %.2fs] NEW F_3 RECORD R=%d (adds=%d)\n",
-                               (double)(clock() - wa->t0) / CLOCKS_PER_SEC, cur.R, wa->best_add);
+                        printf("    [F3 %.2fs] NEW F_3 RECORD R=%d (adds=%d, tid=%d)\n",
+                               (double)(clock() - wa->t0) / CLOCKS_PER_SEC, cur.R, wa->best_add, wa->tid);
                         fflush(stdout);
                     }
                     gunlock();
                     if (cur.R <= wa->target_r) { G_STOP = 1; break; }
                 } else if (cur.R == wa->best.R) {
-                    if (pn < 64) pool[pn++] = cur; else pool[xorshift64(&rng) & 63] = cur;
+                    worker_record_cand(wa, &cur);
+                    if (pn < 128) pool[pn++] = cur; else pool[xorshift64(&rng) & 127] = cur;
                     int ac = f3_add_cost(&cur); if (ac < wa->best_add) { wa->best = cur; wa->best_add = ac; }
                 }
             } else {
                 stall++;
-                if (cur.R == wa->best.R && (st & 63) == 0) {
-                    if (pn < 64) pool[pn++] = cur; else pool[xorshift64(&rng) & 63] = cur;
+                if (cur.R == wa->best.R && (st & 255) == 0) {
+                    worker_record_cand(wa, &cur);
+                    if (pn < 128) pool[pn++] = cur; else pool[xorshift64(&rng) & 127] = cur;
                 }
-                if (stall > 600 && pu < 8 && cur.R <= wa->best.R + 1) {
-                    f3_plus(&cur, &rng); pu++; stall = 0; no_g = 30;
+                if (stall > 6000 && pu < 8 && cur.R <= wa->best.R + 2) {
+                    f3_plus(&cur, &rng); pu++; stall = 0; bridge_steps = 3000;
                 }
             }
         }
@@ -573,26 +783,42 @@ int main(int argc, char **argv) {
     const char *out_path = (argc > 3) ? argv[3] : "f3_result.json";
     int target_r         = (argc > 4) ? atoi(argv[4]) : 1;
     uint64_t user_seed   = (argc > 5) ? (uint64_t)strtoull(argv[5], NULL, 10) : (uint64_t)time(NULL);
+    const char *seed_j   = (argc > 6) ? argv[6] : NULL;
 
-    F3Scheme seed; int8_t *T = NULL;
+    F3Scheme seed, warm_seed; int8_t *T = NULL; int has_warm = 0;
     if (strcmp(target, "oct") == 0)        build_cd_seed(&seed, 8, &T);
     else if (strcmp(target, "sed") == 0)   build_cd_seed(&seed, 16, &T);
     else if (strcmp(target, "mm333") == 0) build_mm_seed(&seed, 3, 3, 3, &T);
     else if (strcmp(target, "mm344") == 0) build_mm_seed(&seed, 3, 4, 4, &T);
     else if (strcmp(target, "mm444") == 0) build_mm444_strassen49(&seed, &T);
+    else if (build_struct_mm_seed(&seed, target, &T)) { /* structured n x n MM */ }
     else { fprintf(stderr, "Unknown target: %s\n", target); return 1; }
 
-    if (!f3_verify(&seed, T)) { fprintf(stderr, "Seed verification mod 3 FAILED for %s!\n", target); return 1; }
+    warm_seed = seed;
+    if (seed_j && seed_j[0]) {
+        if (!load_f3_json_seed(&warm_seed, seed_j)) {
+            fprintf(stderr, "Failed loading seed json: %s\n", seed_j);
+            return 1;
+        }
+        has_warm = 1;
+        printf("Loaded warm-start seed %s -> R=%d (schoolbook R=%d; hybrid 3 warm + 1 native)\n",
+               seed_j, warm_seed.R, seed.R);
+    }
+
+    if (!f3_verify(&warm_seed, T)) { fprintf(stderr, "Seed verification mod 3 FAILED for %s!\n", target); return 1; }
     printf("================================================================================\n");
     printf("AXIOM-FORGE v2 BIT-SLICED F_3 HUNTER | target=%s (%dx%dx%d) | seed R=%d | %.0fs (4 thr)\n",
-           target, seed.da, seed.db, seed.dc, seed.R, max_sec);
+           target, warm_seed.da, warm_seed.db, warm_seed.dc, warm_seed.R, max_sec);
     printf("================================================================================\n");
     fflush(stdout);
 
-    G_STOP = 0; G_BEST_R = seed.R; G_BEST = seed;
-    F3Worker wa[4]; clock_t t0 = clock();
+    G_STOP = 0; G_BEST_R = warm_seed.R; G_BEST = warm_seed;
+    F3Worker *wa = (F3Worker *)calloc(4, sizeof(F3Worker));
+    clock_t t0 = clock();
     for (int t = 0; t < 4; t++) {
-        wa[t].tid = t; wa[t].start = seed; wa[t].target_r = target_r; wa[t].max_sec = max_sec; wa[t].t0 = t0; wa[t].user_seed = user_seed;
+        wa[t].tid = t;
+        wa[t].start = (has_warm && t < 3) ? warm_seed : seed;
+        wa[t].target_r = target_r; wa[t].max_sec = max_sec; wa[t].t0 = t0; wa[t].user_seed = user_seed;
     }
 #ifdef _WIN32
     HANDLE th[4];
@@ -618,6 +844,24 @@ int main(int argc, char **argv) {
            target, best.R, best_add, ok ? "PASS" : "FAIL", (double)flips / 1e6, elapsed, (double)flips / 1e6 / (elapsed > 0 ? elapsed : 1));
 
     if (ok) {
+        /* Gather up to MAX_CANDS distinct verified schemes at best.R across all workers */
+        F3Scheme *all_cands = (F3Scheme *)malloc(MAX_CANDS * sizeof(F3Scheme));
+        uint64_t all_sigs[MAX_CANDS]; int n_all = 0;
+        uint64_t bsig = f3_scheme_sig(&best);
+        for (int t = 0; t < 4; t++) {
+            for (int c = 0; c < wa[t].n_cands && n_all < MAX_CANDS; c++) {
+                if (wa[t].cands[c].R != best.R) continue;
+                uint64_t sig = wa[t].cand_sigs[c];
+                if (sig == bsig) continue;
+                int dup = 0;
+                for (int k = 0; k < n_all; k++) if (all_sigs[k] == sig) { dup = 1; break; }
+                if (!dup && f3_verify(&wa[t].cands[c], T)) {
+                    all_cands[n_all] = wa[t].cands[c];
+                    all_sigs[n_all] = sig;
+                    n_all++;
+                }
+            }
+        }
         FILE *f = fopen(out_path, "w");
         if (f) {
             fprintf(f, "{\n  \"target\": \"%s\",\n  \"field\": \"F_3\",\n  \"da\": %d, \"db\": %d, \"dc\": %d,\n  \"rank\": %d,\n  \"adds\": %d,\n  \"terms\": [\n",
@@ -631,11 +875,28 @@ int main(int argc, char **argv) {
                 for (int k = 0; k < best.dc; k++) fprintf(f, "%d%s", f3_get(best.w[r], k), (k + 1 < best.dc) ? "," : "");
                 fprintf(f, "]]%s\n", (r + 1 < best.R) ? "," : "");
             }
+            fprintf(f, "  ],\n  \"extra_candidates\": [\n");
+            for (int c = 0; c < n_all; c++) {
+                const F3Scheme *cs = &all_cands[c];
+                fprintf(f, "    [\n");
+                for (int r = 0; r < cs->R; r++) {
+                    fprintf(f, "      [%d, [", (int)cs->sgn[r]);
+                    for (int i = 0; i < cs->da; i++) fprintf(f, "%d%s", f3_get(cs->u[r], i), (i + 1 < cs->da) ? "," : "");
+                    fprintf(f, "], [");
+                    for (int j = 0; j < cs->db; j++) fprintf(f, "%d%s", f3_get(cs->v[r], j), (j + 1 < cs->db) ? "," : "");
+                    fprintf(f, "], [");
+                    for (int k = 0; k < cs->dc; k++) fprintf(f, "%d%s", f3_get(cs->w[r], k), (k + 1 < cs->dc) ? "," : "");
+                    fprintf(f, "]]%s\n", (r + 1 < cs->R) ? "," : "");
+                }
+                fprintf(f, "    ]%s\n", (c + 1 < n_all) ? "," : "");
+            }
             fprintf(f, "  ]\n}\n");
             fclose(f);
-            printf("Saved F_3 scheme to %s\n", out_path);
+            printf("Saved F_3 scheme (+ %d distinct candidates at R=%d) to %s\n", n_all, best.R, out_path);
         }
+        free(all_cands);
     }
+    free(wa);
     free(T);
     return ok ? 0 : 1;
 }

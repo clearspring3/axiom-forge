@@ -264,6 +264,10 @@ def main():
     import exp_bnb_attention_proof
     exp_bnb_attention_proof.main()
 
+    # 27. New 5x5 Structured FMM World Records over Exact Z[1/2] (sw-555: 64->62, ww-555: 68->67 vs arXiv:2511.10786)
+    import exp_structured_fmm_records_proof
+    exp_structured_fmm_records_proof.prove_all()
+
 
 if __name__ == "__main__":
     main()

@@ -45,6 +45,56 @@ def cd_mul_basis(dim: int, i: int, j: int):
         return k, -ds * s
 
 
+def _sym_pack(i: int, j: int, n: int) -> int:
+    i2, j2 = (i, j) if i <= j else (j, i)
+    return (i2 * (2 * n - i2 - 1)) // 2 + j2
+
+
+def _skew_pack(i: int, j: int, n: int) -> int:
+    i2, j2 = (i, j) if i <= j else (j, i)
+    return (i2 * (2 * n - i2 - 1)) // 2 + (j2 - i2 - 1)
+
+
+def _struct_dim(st: str, n: int) -> int:
+    if st == "g":
+        return n * n
+    if st == "k":
+        return n * (n - 1) // 2
+    return n * (n + 1) // 2
+
+
+def _left_policy(st: str, i: int, j: int, n: int):
+    if st == "g":
+        return i * n + j, 1
+    if st == "u":
+        return (_sym_pack(i, j, n), 1) if j >= i else None
+    if st == "l":
+        return (_sym_pack(i, j, n), 1) if j <= i else None
+    if st == "s":
+        return _sym_pack(i, j, n), 1
+    if st == "k":
+        return None if i == j else (_skew_pack(i, j, n), 1 if i < j else -1)
+    if st == "w":
+        return _sym_pack(i, j, n), (1 if i <= j else -1)
+    raise ValueError(f"Unknown structure: {st}")
+
+
+def _right_policy(st: str, j: int, k: int, n: int):
+    if st == "g":
+        return j * n + k, 1
+    if st == "u":
+        return (_sym_pack(j, k, n), 1) if j <= k else None
+    if st == "l":
+        return (_sym_pack(j, k, n), 1) if j >= k else None
+    if st == "s":
+        return _sym_pack(j, k, n), 1
+    if st == "k":
+        return None if j == k else (_skew_pack(j, k, n), 1 if j < k else -1)
+    if st == "w":
+        return _sym_pack(j, k, n), (1 if j <= k else -1)
+    raise ValueError(f"Unknown structure: {st}")
+
+
 def build_target_tensor(target: str):
     if target == "oct":
         T = np.zeros((8, 8, 8), dtype=object)
@@ -67,6 +117,35 @@ def build_target_tensor(target: str):
             for k in range(N):
                 for j in range(P):
                     T[i * N + k, k * P + j, i * P + j] = 1
+        return T
+    elif len(target) == 3 and target[0] in "gulskw" and target[1] in "gulskwt" and target[2].isdigit():
+        op0, op1, n = target[0], target[1], int(target[2])
+        is_t = (op1 == "t")
+        da = _struct_dim(op0, n)
+        db = da if is_t else _struct_dim(op1, n)
+        packed_c = is_t or (op0 == "u" and op1 == "u")
+        dc = (n * (n + 1) // 2) if packed_c else (n * n)
+        T = np.zeros((da, db, dc), dtype=object)
+        if is_t:
+            for i in range(n):
+                for k in range(i, n):
+                    gamma = _sym_pack(i, k, n)
+                    for j in range(n):
+                        la = _left_policy(op0, i, j, n)
+                        lb = _left_policy(op0, k, j, n)
+                        if la is not None and lb is not None:
+                            T[la[0], lb[0], gamma] = int(T[la[0], lb[0], gamma]) + la[1] * lb[1]
+        else:
+            for i in range(n):
+                for k in range(n):
+                    if packed_c and i > k:
+                        continue
+                    gamma = _sym_pack(i, k, n) if packed_c else (i * n + k)
+                    for j in range(n):
+                        la = _left_policy(op0, i, j, n)
+                        rb = _right_policy(op1, j, k, n)
+                        if la is not None and rb is not None:
+                            T[la[0], rb[0], gamma] = int(T[la[0], rb[0], gamma]) + la[1] * rb[1]
         return T
     raise ValueError(f"Unknown target: {target}")
 
@@ -255,16 +334,11 @@ def verify_exact_Q(Uq, Vq, Wq, T):
     return mismatches == 0
 
 
-def hensel_lift_file(path: str, steps: int = 16, out_path: str = None, retries: int = 32, support_only: bool = False):
+def _hensel_lift_one(target: str, da: int, db: int, dc: int, terms, T, steps: int, out_path: str,
+                     retries: int, support_only: bool, cand_label: str = "primary"):
     t0 = time.time()
-    data = json.load(open(path))
-    target = data["target"]
-    da, db, dc = data["da"], data["db"], data["dc"]
-    terms = data["terms"]
     R = len(terms)
-    T = build_target_tensor(target)
 
-    # Absorb sgn into W, keeping exact balanced ternary {-1, 0, +1} (NEVER map -1 to +2, which shifts free vars by +3!)
     def bal3(v: int) -> int:
         r = v % 3
         return -1 if r == 2 else r
@@ -282,10 +356,9 @@ def hensel_lift_file(path: str, steps: int = 16, out_path: str = None, retries: 
 
     E0 = eval_tensor_mod(U_init, V_init, W_init, 3)
     if not np.all((E0 - T) % 3 == 0):
-        print("FAIL: Input scheme does not match target tensor mod 3!")
+        print(f"FAIL [{cand_label}]: Input scheme does not match target tensor mod 3!")
         return False
 
-    print(f"Loaded verified F_3 scheme [{target}] R={R} ({da}x{db}x{dc}). Building F_3 Jacobian...")
     U0 = np.array([[int(U_init[r, i]) % 3 for i in range(da)] for r in range(R)], dtype=np.int8)
     V0 = np.array([[int(V_init[r, j]) % 3 for j in range(db)] for r in range(R)], dtype=np.int8)
     W0 = np.array([[int(W_init[r, k]) % 3 for k in range(dc)] for r in range(R)], dtype=np.int8)
@@ -301,8 +374,8 @@ def hensel_lift_file(path: str, steps: int = 16, out_path: str = None, retries: 
     n_eq, n_var = J.shape
     piv_set = set(piv_cols)
     free_cols = np.array([c for c in range(n_var) if c not in piv_set], dtype=np.int32)
-    mode_tag = "support-only" if support_only else "full"
-    print(f"Jacobian ({mode_tag}) shape={J.shape}, F_3 rank={jrank}/{n_eq} (nullity={len(free_cols)}) in {time.time()-t0:.2f}s")
+    mode_tag = "support" if support_only else "full"
+    print(f"  [{cand_label}/{mode_tag}] R={R} J={J.shape} rank={jrank}/{n_eq} (nullity={len(free_cols)}) in {time.time()-t0:.2f}s", flush=True)
 
     rng = random.Random(2026)
     best_step = 0
@@ -324,7 +397,6 @@ def hensel_lift_file(path: str, steps: int = 16, out_path: str = None, retries: 
                         assert diff % p_pow == 0, f"Divisibility failed at step {step}"
                         rhs[idx] = (-(diff // p_pow)) % 3
                         idx += 1
-            # Use random kernel sampling on early steps (attempt > 0) to escape singular fiber obstructions!
             use_rng = rng if (attempt > 0 and step <= 2) else None
             delta_sub = solve_f3(A, piv_cols, ops, jrank, rhs, n_var, free_cols=free_cols, rng=use_rng)
             if delta_sub is None:
@@ -341,11 +413,17 @@ def hensel_lift_file(path: str, steps: int = 16, out_path: str = None, retries: 
             off_w = R * (da + db)
             for r in range(R):
                 for i in range(da):
-                    U[r, i] = (int(U[r, i]) + int(delta[r * da + i]) * p_pow) % next_mod
+                    d = int(delta[r * da + i])
+                    if d:
+                        U[r, i] = int(U[r, i]) + d * p_pow
                 for j in range(db):
-                    V[r, j] = (int(V[r, j]) + int(delta[off_v + r * db + j]) * p_pow) % next_mod
+                    d = int(delta[off_v + r * db + j])
+                    if d:
+                        V[r, j] = int(V[r, j]) + d * p_pow
                 for k in range(dc):
-                    W[r, k] = (int(W[r, k]) + int(delta[off_w + r * dc + k]) * p_pow) % next_mod
+                    d = int(delta[off_w + r * dc + k])
+                    if d:
+                        W[r, k] = int(W[r, k]) + d * p_pow
             p_pow = next_mod
             if step >= 7 and (step % 2 == 1 or step == steps - 1):
                 Uq = [[rational_reconstruct(int(U[r, i]), p_pow) for i in range(da)] for r in range(R)]
@@ -355,8 +433,8 @@ def hensel_lift_file(path: str, steps: int = 16, out_path: str = None, retries: 
                     if verify_exact_Q(Uq, Vq, Wq, T):
                         denoms = sorted({x.denominator for row in Uq + Vq + Wq for x in row})
                         max_num = max(abs(x.numerator) for row in Uq + Vq + Wq for x in row)
-                        print(f">>> EXACT Q LIFT SUCCEEDED (attempt {attempt}) at 3^{step+1} in {time.time()-t0:.2f}s!! "
-                              f"R={R}, denoms={denoms}, max_|num|={max_num}")
+                        print(f">>> EXACT Q LIFT SUCCEEDED [{cand_label}/{mode_tag}] (attempt {attempt}) at 3^{step+1} in {time.time()-t0:.2f}s!! "
+                              f"R={R}, denoms={denoms}, max_|num|={max_num}", flush=True)
                         if out_path:
                             out = {
                                 "target": target,
@@ -369,12 +447,32 @@ def hensel_lift_file(path: str, steps: int = 16, out_path: str = None, retries: 
                                 ],
                             }
                             json.dump(out, open(out_path, "w"), indent=2)
-                            print(f"Saved EXACT verified Q scheme to {out_path}!")
+                            print(f"Saved EXACT verified Q scheme to {out_path}!", flush=True)
                         return True
         if not obstructed:
-            print(f"Lifted cleanly to mod 3^{steps} on attempt {attempt}, rational recon did not stabilize yet.")
+            print(f"  [{cand_label}/{mode_tag}] Lifted to mod 3^{steps}, rational recon did not stabilize yet.", flush=True)
             return False
-    print(f"OBSTRUCTED across {retries} kernel-sampled attempts (furthest step={best_step}). Try another F_3 scheme!")
+    print(f"  [{cand_label}/{mode_tag}] Obstructed across {retries} attempts (furthest step={best_step}).", flush=True)
+    return False
+
+
+def hensel_lift_file(path: str, steps: int = 16, out_path: str = None, retries: int = 32, support_only: bool = False):
+    data = json.load(open(path))
+    target = data["target"]
+    da, db, dc = data["da"], data["db"], data["dc"]
+    T = build_target_tensor(target)
+    all_terms = [("cand0", data["terms"])] + [
+        (f"cand{idx+1}", c) for idx, c in enumerate(data.get("extra_candidates", []))
+    ]
+    print(f"Loaded [{target}] R={len(data['terms'])} ({da}x{db}x{dc}) with {len(all_terms)} distinct F_3 candidate(s).", flush=True)
+    modes = [True] if support_only else [True, False]
+    for mode in modes:
+        for label, terms in all_terms:
+            if _hensel_lift_one(target, da, db, dc, terms, T, steps, out_path,
+                                retries=(min(retries, 4) if mode else retries),
+                                support_only=mode, cand_label=label):
+                return True
+    print("ALL candidates obstructed.")
     return False
 
 

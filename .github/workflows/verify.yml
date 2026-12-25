@@ -117,6 +117,9 @@ jobs:
             gcc -O3 -march=native -mfma bench_sedenion_avx2.c -o bench_sedenion_avx2 -lm
             ./bench_sedenion_avx2
 
+            gcc -O3 -march=native forge_f3_beam.c -o forge_f3_beam -lpthread
+            ./forge_f3_beam kk4 2 /tmp/ci_kk4_beam.json 20 64 - 0
+
             if grep -q vpclmulqdq /proc/cpuinfo; then
               echo "--- Zero-CLMUL vs VPCLMULQDQ (Binary Extension Fields) ---"
               gcc -O3 -march=native -mavx2 -mvpclmulqdq bench_binary_fields.c -o bench_binary_fields
