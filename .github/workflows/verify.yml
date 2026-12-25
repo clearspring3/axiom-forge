@@ -110,6 +110,9 @@ jobs:
             gcc -O3 -march=native -mfma bench_bilinear_z_avx2.c -o bench_bilinear_z_avx2 -lm
             ./bench_bilinear_z_avx2
 
+            gcc -O3 -march=native -mfma -mf16c bench_kquant_ax8_avx2.c -o bench_kquant_ax8_avx2 -lm
+            ./bench_kquant_ax8_avx2
+
             if grep -q vpclmulqdq /proc/cpuinfo; then
               echo "--- Zero-CLMUL vs VPCLMULQDQ (Binary Extension Fields) ---"
               gcc -O3 -march=native -mavx2 -mvpclmulqdq bench_binary_fields.c -o bench_binary_fields

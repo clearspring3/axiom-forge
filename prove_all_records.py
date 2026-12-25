@@ -248,6 +248,14 @@ def main():
     import exp_bilinear_tensor_proof
     exp_bilinear_tensor_proof.prove_all()
 
+    # 23. Frontier C: Characteristic-0 Signed-Z Bilinear Schemes (Zorn Split-Octonions 32->22, Sym/Skew, Winograd)
+    import exp_bilinear_z_proof
+    exp_bilinear_z_proof.prove_all()
+
+    # 24. K-Quant AX8 (8x4) Lane-Aligned AVX2 Primitive for Q4_K / Q5_K / Q6_K (5 Z3 BitVec UNSAT Theorems)
+    import exp_kquant_ax8_proof
+    exp_kquant_ax8_proof.prove_all()
+
     # 23. Frontier C: Characteristic-0 Signed Z ({-1,0,+1}) Bilinear Discoveries (14 Algebras, Zorn Split-Oct=22, Sym/Skew MatMul)
     import exp_bilinear_z_proof
     exp_bilinear_z_proof.prove_all()
