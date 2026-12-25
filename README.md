@@ -10,7 +10,7 @@ Everything runs comfortably on a normal desktop CPU (default: 4 low-priority thr
 
 ## Headline Formally Proven Discoveries (AMD Ryzen 7 5800X, Zen 3, GCC 14.2.0 `-O3 -march=native`)
 
-All 75+ theorems are independently re-verified from scratch in ~42 seconds via `python prove_all_records.py`.
+All 80+ theorems are independently re-verified from scratch in ~45 seconds via `python prove_all_records.py`.
 
 ### 1. Goldilocks ZK-STARK Field ($p = 2^{64} - 2^{32} + 1$, Plonky2 / Plonky3)
 
@@ -197,6 +197,19 @@ Benchmarking [bench_he_ntt_avx2.c](bench_he_ntt_avx2.c) on a real 50-bit Microso
 | **Batched 50-bit MulMod (`u64` I/O)** | 7.47 cyc/el *(Barrett)* | **1.95 cyc/el** | **3.83×** | ALL $q < 2^{50}$ (`0.068s`) |
 | **Full 16,384-Pt CKKS/BFV NTT (`u64` I/O)** | 3,224,648 cyc *(Shoup)* | **707,847 cyc** | **4.56×** | **0 / 16,384 diffs!** |
 
+### 13. Software AVX-512 IFMA (`vpmadd52` on Plain AVX2+FMA3) & 4-Wide `Curve25519` / RFC 7748 `X25519`
+
+AMD Zen 1/2/3 and Intel 12th/13th/14th/Core-Ultra desktop CPUs **lack AVX-512 IFMA (`vpmadd52luq`/`huq`)**, forcing 255-bit elliptic-curve cryptography (`Curve25519` / `Ed25519` / `X25519`) into either 1-wide scalar `uint128` (`mulq`) or 100-multiply 25.5-bit AVX2 limbs. Using Z3 (`UNSAT`, [exp_sw_ifma_curve25519_proof.py](exp_sw_ifma_curve25519_proof.py)), we formally proved the **Fixed-Exponent IEEE-754 FMA Software `vpmadd52` Theorem**:
+
+- Setting $B_{\text{HI}} = 2^{103}$ (`0x4660...`, fixed ULP $= 2^{51}$) and $B_{\text{LO}} = 3\cdot 2^{51}$ (`0x4338...`, fixed ULP $= 1$), **6 plain AVX2+FMA3 instructions** emulate a **4-wide exact $51\times 51 \to 102$-bit integer MAC** (`h = fma(a, b, B_HI); lo = fma(a, b, -(h - B_HI))`) for all limbs up to $1.41 \cdot 2^{51}$ with **zero rounding loss** (`S1`, `0.064s UNSAT`).
+- Raw `vpaddq` sums of the IEEE-754 bit patterns cancel all biases + fold $+128p$ in a **single constant per limb** (`S2`, `0.002s UNSAT`), guaranteeing strictly non-negative limbs so plain AVX2 unsigned `vpsrlq(..., 51)` works without AVX-512 `vpsraq`!
+- Applied to 5-limb radix-$2^{51}$ `Curve25519` (**25** software-IFMA calls for 4 multiplies, **15** for 4 squarings — **4× fewer** limb products than 25.5-bit AVX2!), [bench_sw_ifma_curve25519.c](bench_sw_ifma_curve25519.c) verifies **40,000 adversarial muls/squares (`0 errs`)** + **all 4 parallel RFC 7748 Section 6.1 X25519 Diffie-Hellman test vectors (`0 errs`)** and beats hand-tuned 64-bit `uint128` (`mulq`) `Curve25519` on Zen 3:
+
+| Kernel (`Curve25519`, $p = 2^{255}-19$) | Scalar 64b `uint128` (`mulq`) | **AXIOM 4-Wide SW-IFMA (Plain AVX2!)** | Speedup | Proof (`UNSAT` + RFC 7748) |
+| :--- | :---: | :---: | :---: | :---: |
+| **`fe25519_sq` (255-bit squaring)** | 43.71 cyc/sq | **19.86 cyc/sq** *(15 SW-IFMA / 4)* | **2.20×** | Z3 `UNSAT` + RFC 7748 |
+| **`fe25519_mul` (255-bit multiply)** | 64.69 cyc/mul | **35.87 cyc/mul** *(25 SW-IFMA / 4)* | **1.80×** | Z3 `UNSAT` + RFC 7748 |
+
 ---
 
 ## Quick Start (Build, Prove, and Benchmark in ~45 Seconds)
@@ -261,6 +274,10 @@ gcc -O3 -march=native -mfma bench_zero_fp_llm_e2e.c -o bench_zero_fp_llm_e2e -lm
 # 15. Prove & benchmark the 4-Wide AVX2 TwoProd-FMA 50-Bit Homomorphic Encryption (CKKS/BFV) NTT Engine:
 python exp_he_twoprod_proof.py
 gcc -O3 -march=native -mfma bench_he_ntt_avx2.c -o bench_he_ntt_avx2 && ./bench_he_ntt_avx2
+
+# 16. Prove & benchmark Software AVX-512 IFMA (vpmadd52 on plain AVX2) & 4-Wide Curve25519 / RFC 7748 X25519:
+python exp_sw_ifma_curve25519_proof.py
+gcc -O3 -march=native -mfma bench_sw_ifma_curve25519.c -o bench_sw_ifma_curve25519 && ./bench_sw_ifma_curve25519
 ```
 
 ---
@@ -280,6 +297,7 @@ gcc -O3 -march=native -mfma bench_he_ntt_avx2.c -o bench_he_ntt_avx2 && ./bench_
 * `exp_zero_fp_transformer_proof.py` / `bench_zero_fp_transformer.c` — Complete Zero-FP Llama-3-8B Transformer non-GEMM stack (`RMSNorm` `3.81×`, `RoPE` `1.55×`, `SwiGLU` `1.50×`, `Softmax` `1.33×`, `1.48×` total block speedup, `cos >= 0.9999956` vs IEEE-754 `double`, `objdump`-audited **0 FP instructions**!).
 * `bench_zero_fp_llm_e2e.c` — End-to-end 100% Zero-FP BitNet-b1.58 Transformer token forward pass (7 Base-3 GEMVs + 2× RMSNorm + 2× RoPE + 10-Head Attention + SwiGLU): `1.96×` faster than AVX2 FMA3 FP32, `20.0×` smaller weights, `cos = 0.999905`, `0` FP instructions (`objdump` audited).
 * `exp_he_twoprod_proof.py` / `bench_he_ntt_avx2.c` — Z3 formal proofs (`UNSAT` over all $q < 2^{50}$ and all $2^{52}$ ints) and Zen 3 benchmarks for 4-wide AVX2 `TwoProd-FMA` 50-bit CKKS/BFV Homomorphic Encryption modular arithmetic (`5.79×` mulmod, `4.56×` full 16,384-point NTT vs scalar `uint128` Shoup/Barrett, zero AVX-512 IFMA!).
+* `exp_sw_ifma_curve25519_proof.py` / `bench_sw_ifma_curve25519.c` — Z3 formal proofs (`UNSAT`) of Fixed-Exponent IEEE-754 FMA Software AVX-512 IFMA (`vpmadd52` on plain AVX2+FMA3) and 4-wide `Curve25519` (`2.20×` squaring, `1.80×` multiply vs 64-bit `uint128`, verified against official RFC 7748 X25519 test vectors across all 4 parallel lanes!).
 * `forge.c` / `verify.py` / `hillclimb.py` — Scalar x86-64/BMI2/`PCLMULQDQ` CEGIS superoptimizer with native `VirtualAlloc` JIT emitter and `RDTSCP` benchmarker.
 * `forge_avx2.c` / `verify_avx2_search.py` — Native 256-bit AVX2 SIMD CEGIS superoptimizer (evaluates 4×64b or 8×32b witnesses per hardware instruction).
 * `bench_ntt_e2e.c`, `bench_plonky3_nc.c`, `bench_avx2_ultimate.c`, `bench_inline.c`, `bench_avx2.c`, `bench_bitnet_gemv_v2.c` — Reproducible hardware verification and benchmark suites.

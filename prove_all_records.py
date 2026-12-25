@@ -228,6 +228,10 @@ def main():
     import exp_he_twoprod_proof
     exp_he_twoprod_proof.prove_all_he_twoprod()
 
+    # 18. Software AVX-512 IFMA (vpmadd52 on Plain AVX2) & Curve25519 Formal Z3 Proof Suite (UNSAT + RFC 7748!)
+    import exp_sw_ifma_curve25519_proof
+    exp_sw_ifma_curve25519_proof.prove_all_sw_ifma()
+
 
 if __name__ == "__main__":
     main()
