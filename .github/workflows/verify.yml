@@ -16,8 +16,13 @@ jobs:
 
       - name: Show cloud runner CPU model & ISA flags
         run: |
-          lscpu | grep -E "Model name|Architecture|Flags" || true
-          gcc --version
+          {
+            echo "### Cloud Runner Hardware"
+            echo '```'
+            lscpu | grep -E "Model name|Architecture|Flags" || true
+            gcc --version | head -n 1
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Setup Python & install z3-solver
         uses: actions/setup-python@v5
@@ -29,24 +34,34 @@ jobs:
 
       - name: Run Master Z3 Formal Proof Suite (15+ UNSAT Theorems)
         run: |
-          python prove_all_records.py
-          python exp_pqc_zk_breakthroughs.py
+          {
+            echo "### Z3 Formal Proof Certificates (UNSAT)"
+            echo '```'
+            python prove_all_records.py
+            python exp_pqc_zk_breakthroughs.py
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Build & run AVX2 Goldilocks, PQC, and Binary-Field benchmarks
         run: |
-          gcc -O3 -march=native bench_avx2_ultimate.c -o bench_avx2_ultimate
-          ./bench_avx2_ultimate
+          {
+            echo "### Cloud Runner Hardware Benchmarks"
+            echo '```'
+            gcc -O3 -march=native bench_avx2_ultimate.c -o bench_avx2_ultimate
+            ./bench_avx2_ultimate
 
-          gcc -O3 -march=native bench_mlkem_compress.c -o bench_mlkem_compress
-          ./bench_mlkem_compress
+            gcc -O3 -march=native bench_mlkem_compress.c -o bench_mlkem_compress
+            ./bench_mlkem_compress
 
-          gcc -O3 -march=native bench_pqc_zk_records.c -o bench_pqc_zk_records
-          ./bench_pqc_zk_records
+            gcc -O3 -march=native bench_pqc_zk_records.c -o bench_pqc_zk_records
+            ./bench_pqc_zk_records
 
-          if grep -q vpclmulqdq /proc/cpuinfo; then
-            echo "Runner supports VPCLMULQDQ — benchmarking Zero-CLMUL vs VPCLMULQDQ:"
-            gcc -O3 -march=native -mavx2 -mvpclmulqdq bench_binary_fields.c -o bench_binary_fields
-            ./bench_binary_fields
-          else
-            echo "Runner lacks VPCLMULQDQ (AVX2+PCLMULQDQ only) — skipping VPCLMULQDQ comparison."
-          fi
+            if grep -q vpclmulqdq /proc/cpuinfo; then
+              echo "--- Zero-CLMUL vs VPCLMULQDQ (Binary Extension Fields) ---"
+              gcc -O3 -march=native -mavx2 -mvpclmulqdq bench_binary_fields.c -o bench_binary_fields
+              ./bench_binary_fields
+            else
+              echo "Runner lacks VPCLMULQDQ (AVX2+PCLMULQDQ only) — skipping VPCLMULQDQ comparison."
+            fi
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
