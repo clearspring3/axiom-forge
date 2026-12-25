@@ -7,8 +7,29 @@
 Everything runs comfortably on a normal desktop CPU (default: 4 low-priority threads, 0% GPU).
 
 > **Verification Scope & Benchmark Baselines (Important):**
-> - **What Z3 proves vs. what is tested empirically:** `prove_all_records.py` proves the **mathematical / bit-vector specification** of each kernel as transcribed into Python/Z3 `BitVec`/`Int` models (or via exhaustive 16-bit enumeration / exact bilinear tensor-coefficient checks where appropriate). **Z3 does not formally verify the compiled GCC x86-64 machine code** (there is no binary-level translation validation such as Alive2/CompCert); instead, every C/AVX2 benchmark verifies its compiled output empirically against a scalar reference across exhaustive or large randomized + adversarial edge-case test suites (`0` mismatches) on local Zen 3 and GitHub Actions Linux runners.
-> - **In-repo C baselines:** Unless noted otherwise, baselines labeled `Plonky3-style`, `OpenSSL-style`, `mlkem-native / pq-crystals-style`, etc. are **in-repo C transcriptions** of those algorithms (not dynamically linked against external Rust/C crates). Before claiming a speedup inside an upstream crate (such as Rust `p3-goldilocks`), benchmarks should be reproduced directly inside that crate's own harness.
+> - **What Z3 proves vs. what is tested on compiled silicon:** `prove_all_records.py` proves the **mathematical / bit-vector specification** of each kernel as transcribed into Python/Z3 `BitVec`/`Int` models (or via exhaustive 16-bit enumeration / exact bilinear tensor-coefficient checks where appropriate). **Z3 does not perform binary-level translation validation** on compiled GCC machine code; instead, `verify_compiled_c_vs_z3.py` compiles `AXIOM_PROVEN_SUITE.h` directly with `gcc -O3 -march=native` and checks the compiled binary outputs bit-for-bit against the exact Python reference specs over adversarial boundary + randomized vectors (`114,720` checks, `0` mismatches), alongside empirical checks inside every C benchmark on local Zen 3 and GitHub Actions Linux runners.
+> - **Live Upstream Production Benchmarks vs. In-Repo C Baselines:** Our headline production results are benchmarked directly inside real upstream repositories ([ggml-org/llama.cpp#35890](https://github.com/ggml-org/llama.cpp/pull/35890) across 4 CPUs via `llama-bench` and [Plonky3/Plonky3#2618](https://github.com/Plonky3/Plonky3/pull/2618) inside the Rust `p3-goldilocks` crate). Other tables labeled `Plonky3-style`, `OpenSSL-style`, `mlkem-native / pq-crystals-style`, etc. are **in-repo C transcriptions** of those algorithms.
+
+---
+
+## Live Upstream PRs & Cross-CPU Production Benchmarks
+
+### Upstream PR #1: `llama.cpp` AVX2 `q4_K_8x4` & `q8_K_4x4` Repack Kernels ([ggml-org/llama.cpp#35890](https://github.com/ggml-org/llama.cpp/pull/35890))
+
+Applied directly to upstream `llama.cpp` (`3` files, `+402 / -3` lines, `0` extra weight bytes, gated on `ggml_cpu_has_avx2() && !ggml_cpu_has_avx512() && !ggml_cpu_has_avx_vnni()`, `159/159` `MUL_MAT` + `178/178` `MUL_MAT_ID` `test-backend-ops` passing, `CPU_REPACK` `worst_max_err = 1.79e-7`). Static self-contained `llama-bench` (`-DBUILD_SHARED_LIBS=OFF`) on `TinyLlama-1.1B-Chat-v1.0.Q4_K_M.gguf` (default `--repack 1`), reproducible via [GitHub Actions run 51818246792](https://github.com/clearspring3/axiom-forge/actions/runs/51818246792):
+
+| CPU / Compiler / Build | Test | Base `237d044` (t/s) | PR `#35890` (t/s) | Speedup |
+| :--- | :---: | :---: | :---: | :---: |
+| **AMD Ryzen 7 5800X** (Zen 3, MinGW GCC 14.2, `-march=native`, `-r 5`) | `1T pp512` / `tg128` | `55.99` / `19.86` | **`67.20`** / **`23.50`** | **`+20.0%`** / **`+18.3%`** |
+| **AMD Ryzen 7 5800X** | `4T pp512` / `tg128` | `142.92` / `28.80` | **`163.65`** / **`29.98`** | **`+14.5%`** / **`+4.1%`** |
+| **AMD EPYC 7763** (Zen 3, Linux GCC, `-DGGML_NATIVE=ON`, `-r 3`) | `4T pp512` / `tg64` | `92.99` / `47.51` | **`135.20`** / **`49.46`** | **`+45.4%`** / **`+4.1%`** |
+| **Intel Xeon 6975P-C** (Linux GCC, portable AVX2, `-r 3`) | `1T pp512` / `tg64` | `55.48` / `17.34` | **`69.85`** / **`18.43`** | **`+25.9%`** / **`+6.3%`** |
+| **Intel Xeon 6975P-C** (Linux GCC, portable AVX2, `-r 3`) | `4T pp512` / `tg64` | `106.44` / `38.75` | **`138.00`** / **`43.70`** | **`+29.7%`** / **`+12.8%`** |
+| **Intel Core i7-8700B** (Coffee Lake, macOS Apple Clang, `-DGGML_NATIVE=ON`, `-r 3`) | `1T pp512` / `4T pp512` | `40.56` / `106.17` | **`48.24`** / **`130.13`** | **`+18.9%`** / **`+22.6%`** |
+
+### Upstream PR #2: `Plonky3` AVX2 Goldilocks `reduce128` ([Plonky3/Plonky3#2618](https://github.com/Plonky3/Plonky3/pull/2618))
+
+Z3-verified `lo`-independent AVX2 Goldilocks `reduce128` submitted directly to Rust `p3-goldilocks`.
 
 ---
 
@@ -340,6 +361,14 @@ By profiling **real upstream `llama.cpp` (`ggml-cpu` `CPU_REPACK`)** on Zen 3 AV
 | **4T `N=8`** *(Batched decode)* | `19.94 ms` (`175.0 GF`) | **`8.41 ms` (`415.1 GF`)** | **2.37× (+137.1%)** |
 | **4T `N=16` / `N=32` / `N=128`** *(Prefill)* | `27.0 / 47.2 / 184.1 ms` | **`15.9 / 31.4 / 120.6 ms`** | **1.70× / 1.51× / 1.53×** |
 
+### 20. 16-Dimensional Sedenion ($\mathbb{S}$) Pure `{-1, 0, +1}` Ring-Universal Multiplication (`256 → 113`)
+
+Using our 4-thread signed-$\mathbb{Z}$ flip-graph + plus-transition hunter ([forge_sedenion_hunter.c](forge_sedenion_hunter.c)), we discovered an explicit **113-multiplication** algorithm for 16-dimensional Cayley–Dickson Sedenion multiplication with coefficients **strictly in `{-1, 0, +1}`** (zero fractions, zero `/2`, exact over every commutative ring: $\mathbb{Z}, \mathbb{R}, \mathbb{C}$, IEEE-754 `FP32`/`FP64`, `INT64`, prime fields $\mathbb{F}_p$, and block matrices) ([sedenion_record.json](sedenion_record.json)):
+
+- **Literature status & honest scope:** Naive Sedenion multiplication takes `256` multiplications (`4×` Cayley–Dickson over rank-8 Quaternions = `128`). Cariow & Cariowa (*Information Processing Letters*, 2013) published an explicit fast Sedenion algorithm using **`122` multiplications** (and related rationalized variants at `120`). Our explicit pure `{-1, 0, +1}` algorithm achieves **`R = 113`** (`-9` multiplications below Cariow & Cariowa's `122`, `-7` below `120`, with zero fractions). *(Note: over $\mathbb{R}$ with non-integer Krawczyk-certified floating-point coefficients, applying 4× Cayley–Dickson to the 2026 Lean-4 rank-25 real Octonion bound implies a non-integer real upper bound $\le 100$; our `R = 113` scheme is strictly pure `{-1, 0, +1}` integer and ring-universal.)*
+- **Exact & Z3 Verification ([exp_sedenion_record_proof.py](exp_sedenion_record_proof.py)):** Independently verified across **all `16 × 16 × 16 = 4,096` tensor coordinates** over exact arbitrary-precision $\mathbb{Z}$ (`0.0025s`), plus **symbolic Z3 `Int` `UNSAT`** proofs of classical zero-divisor preservation `(x·e3 + x·e10)(y·e6 - y·e15) = 0` and Quaternion-subalgebra norm multiplicativity (`0.80s`).
+- **Real AVX2+FMA3 `FP64` Hardware Benchmark ([bench_sedenion_avx2.c](bench_sedenion_avx2.c)):** On `128×128` IEEE-754 `FP64` block matrices (`262,144` outputs) on Zen 3: **`100.62M → 58.84M` cycles (`1.71×` real speedup, `max_err = 0.0e+00` bit-exact across all `262,144` outputs!)**.
+
 ---
 
 ## Quick Start (Build, Prove, and Benchmark in ~45 Seconds)
@@ -435,6 +464,11 @@ gcc -O3 -march=native -mfma bench_bilinear_z_avx2.c -o bench_bilinear_z_avx2 -lm
 python exp_kquant_ax8_proof.py
 gcc -O3 -march=native -mfma -mf16c bench_kquant_ax8_avx2.c -o bench_kquant_ax8_avx2 -lm && ./bench_kquant_ax8_avx2
 # To apply directly to upstream llama.cpp: git apply llama_cpp_kquant_ax8.patch
+
+# 23. Verify & benchmark the Pure {-1,0,+1} 16D Sedenion (R = 113) Algorithm + Compiled-C vs Z3 Verifier:
+python verify_compiled_c_vs_z3.py
+python exp_sedenion_record_proof.py
+gcc -O3 -march=native -mfma bench_sedenion_avx2.c -o bench_sedenion_avx2 -lm && ./bench_sedenion_avx2
 ```
 
 ---

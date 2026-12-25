@@ -32,13 +32,14 @@ jobs:
       - name: Install Z3
         run: pip install --quiet z3-solver
 
-      - name: Run Master Z3 Formal Proof Suite (15+ UNSAT Theorems)
+      - name: Run Master Z3 Formal Proof Suite & Compiled-C Equivalence Check
         run: |
           {
-            echo "### Z3 Formal Proof Certificates (UNSAT)"
+            echo "### Z3 Formal Proof Certificates (UNSAT) & Compiled-C Verification"
             echo '```'
             python prove_all_records.py
             python exp_pqc_zk_breakthroughs.py
+            python verify_compiled_c_vs_z3.py
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -112,6 +113,9 @@ jobs:
 
             gcc -O3 -march=native -mfma -mf16c bench_kquant_ax8_avx2.c -o bench_kquant_ax8_avx2 -lm
             ./bench_kquant_ax8_avx2
+
+            gcc -O3 -march=native -mfma bench_sedenion_avx2.c -o bench_sedenion_avx2 -lm
+            ./bench_sedenion_avx2
 
             if grep -q vpclmulqdq /proc/cpuinfo; then
               echo "--- Zero-CLMUL vs VPCLMULQDQ (Binary Extension Fields) ---"

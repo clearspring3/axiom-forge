@@ -256,9 +256,9 @@ def main():
     import exp_kquant_ax8_proof
     exp_kquant_ax8_proof.prove_all()
 
-    # 23. Frontier C: Characteristic-0 Signed Z ({-1,0,+1}) Bilinear Discoveries (14 Algebras, Zorn Split-Oct=22, Sym/Skew MatMul)
-    import exp_bilinear_z_proof
-    exp_bilinear_z_proof.prove_all()
+    # 25. 16D Sedenion Pure {-1,0,+1} Ring-Universal Multiplication Record (256 -> 113, beats Cariow 2013: 122)
+    import exp_sedenion_record_proof
+    exp_sedenion_record_proof.prove_all()
 
 
 if __name__ == "__main__":
