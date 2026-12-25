@@ -1,0 +1,77 @@
+name: Cross-CPU llama-bench Verification (Q4_K 8x4 AVX2)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/bench_q4k_8x4_cross_cpu.yml'
+
+jobs:
+  bench-q4k:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            label: linux-x86-64-avx2
+            cmake_flags: "-DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_AVX512=OFF -DGGML_AVX_VNNI=OFF"
+            threads: "1,4"
+          - os: ubuntu-latest
+            label: linux-x86-64-native
+            cmake_flags: "-DGGML_NATIVE=ON"
+            threads: "4"
+          - os: macos-15-intel
+            label: intel-x86-64-avx2
+            cmake_flags: "-DGGML_NATIVE=ON -DGGML_METAL=OFF -DGGML_ACCELERATE=OFF -DGGML_BLAS=OFF"
+            threads: "1,4"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Print exact CPU model & ISA flags
+        run: |
+          echo "=== CPU INFO (${{ matrix.label }}) ==="
+          if [ "$(uname)" = "Darwin" ]; then
+            sysctl -n machdep.cpu.brand_string
+            sysctl -n machdep.cpu.features machdep.cpu.leaf7_features
+          else
+            lscpu | grep -E "Model name|CPU\(s\)|Flags" || true
+          fi
+
+      - name: Clone fork and download TinyLlama-1.1B Q4_K_M GGUF
+        run: |
+          git clone --depth 5 --branch perf/avx2-q4_K-8x4-ax8 https://github.com/clearspring3/llama.cpp.git llama_src
+          cd llama_src
+          BASE_SHA=$(git rev-parse HEAD~1)
+          git branch base_master "$BASE_SHA"
+          mkdir -p models_bench
+          curl -sSL -o models_bench/tinyllama.Q4_K_M.gguf "https://huggingface.co/TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF/resolve/main/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf"
+
+      - name: Build base_master and perf/avx2-q4_K-8x4-ax8
+        run: |
+          cd llama_src
+          mkdir -p bins
+          for tag in base_master perf/avx2-q4_K-8x4-ax8; do
+            safe=$(echo "$tag" | tr '/' '_')
+            git checkout "$tag"
+            cmake -B build -DCMAKE_BUILD_TYPE=Release -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DGGML_OPENMP=OFF ${{ matrix.cmake_flags }}
+            cmake --build build --target llama-bench test-backend-ops -j 4
+            cp build/bin/llama-bench "bins/llama-bench_${safe}"
+            cp build/bin/test-backend-ops "bins/tbo_${safe}"
+          done
+
+      - name: Verify correctness & run head-to-head llama-bench (Q4_K_M)
+        run: |
+          cd llama_src
+          {
+            echo "### ${{ matrix.label }} (${{ matrix.os }})"
+            echo '```'
+            if [ "$(uname)" = "Darwin" ]; then sysctl -n machdep.cpu.brand_string; else lscpu | grep "Model name"; fi
+            echo "--- Correctness: test-backend-ops Q4_K ---"
+            ./bins/tbo_perf_avx2-q4_K-8x4-ax8 test -b CPU -o MUL_MAT -p "type_a=q4_K,type_b=f32,m=(16|128),n=(1|4|8|16)" | tail -n 5
+            echo "=== TinyLlama-1.1B Q4_K_M (DEFAULT --repack 1) ==="
+            echo "-- BASE (origin/master) --"
+            ./bins/llama-bench_base_master -m models_bench/tinyllama.Q4_K_M.gguf -t ${{ matrix.threads }} -p 128,512 -n 64 -r 3 -o md
+            echo "-- PR (perf/avx2-q4_K-8x4-ax8) --"
+            ./bins/llama-bench_perf_avx2-q4_K-8x4-ax8 -m models_bench/tinyllama.Q4_K_M.gguf -t ${{ matrix.threads }} -p 128,512 -n 64 -r 3 -o md
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
