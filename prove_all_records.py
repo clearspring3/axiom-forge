@@ -224,6 +224,10 @@ def main():
     import exp_zero_fp_transformer_proof
     exp_zero_fp_transformer_proof.prove_all_zero_fp_transformer()
 
+    # 17. 4-Wide AVX2 TwoProd-FMA 50-Bit Homomorphic Encryption (CKKS/BFV) Formal Z3 Proof Suite (UNSAT!)
+    import exp_he_twoprod_proof
+    exp_he_twoprod_proof.prove_all_he_twoprod()
+
 
 if __name__ == "__main__":
     main()

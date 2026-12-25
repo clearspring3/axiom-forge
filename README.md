@@ -10,7 +10,7 @@ Everything runs comfortably on a normal desktop CPU (default: 4 low-priority thr
 
 ## Headline Formally Proven Discoveries (AMD Ryzen 7 5800X, Zen 3, GCC 14.2.0 `-O3 -march=native`)
 
-All 70+ theorems are independently re-verified from scratch in ~40 seconds via `python prove_all_records.py`.
+All 75+ theorems are independently re-verified from scratch in ~42 seconds via `python prove_all_records.py`.
 
 ### 1. Goldilocks ZK-STARK Field ($p = 2^{64} - 2^{32} + 1$, Plonky2 / Plonky3)
 
@@ -172,6 +172,31 @@ Modern AI hardware and inference engines assume that while GEMMs can be quantize
 
 > **Why this moves the needle:** Paired with our **72.53 B MACs/s Zero-FP BitNet b1.58 GEMV** (Section 2), this proves that an **entire modern LLM forward pass — GEMMs + Softmax + RoPE + RMSNorm + SwiGLU — can execute from input token to output logit with ZERO floating-point silicon**, achieving 5–6 nines fidelity to IEEE-754 `double` and beating FP32 FMA3 on existing integer SIMD hardware.
 
+### 11. End-to-End 100% Zero-FP BitNet-b1.58 Transformer Token Forward Pass (`0` FP Instructions Across the Entire Block!)
+
+[bench_zero_fp_llm_e2e.c](bench_zero_fp_llm_e2e.c) wires **7 Base-3 5-weights/byte BitNet GEMVs (`Wq, Wk, Wv, Wo, Wgate, Wup, Wdown`) + 2× Zero-FP `RMSNorm` + 2× Zero-FP `RoPE` + 10-Head Zero-FP Attention (`QK^T` + Estrin `Softmax` + `PV`) + Zero-FP `SwiGLU` + 2× Residuals** into a single complete Transformer token decode step (`d=640`, `ffn=1600`, `10 heads`, `seq=256`):
+
+| Metric | AVX2 FMA3 FP32 Reference Block | **AXIOM 100% Zero-FP Block** | Gain / Verification |
+| :--- | :---: | :---: | :--- |
+| **Weight Footprint (7 projections)** | 18.84 MB | **0.94 MB** *(Base-3 5-pack)* | **20.0× smaller!** |
+| **End-to-End Wall-Clock (1 core Zen 3)** | 1,472,300 cyc/block | **750,392 cyc/block** | **1.96× faster end-to-end!** |
+| **Output Cosine Similarity vs FP32** | 1.000000 | **`0.999905`** | **4-nines end-to-end fidelity!** |
+| **Floating-Point Instructions (`objdump -d`)** | 100% FP32 FMA3 | **`0` FP instructions** | **0.000% FP across entire block!** |
+
+### 12. 4-Wide AVX2 `TwoProd-FMA` 50-Bit Homomorphic Encryption (`CKKS` / `BFV`) Modular Arithmetic & 16,384-Point NTT (Zero AVX-512 IFMA!)
+
+On every AVX2 CPU lacking AVX-512 IFMA (AMD Zen 1/2/3 and Intel 12th/13th/14th/Core-Ultra Alder/Raptor/Arrow Lake desktop CPUs), Homomorphic Encryption libraries (Microsoft SEAL, OpenFHE, Intel HEXL) fall back to **1-wide scalar `uint128` (`mulq`)** for 50-bit RNS NTT primes ($q < 2^{50}$). Using Z3 (`UNSAT` in `0.068s`, [exp_he_twoprod_proof.py](exp_he_twoprod_proof.py)), we formally proved two theorems:
+1. **TwoProd-FMA Strict `(-q, +q)` Single-Fix Theorem (`H1`):** For **all** $q < 2^{50}$ and **all** $a, b \in [0, q-1]$, IEEE-754 `TwoProd` (`hi = a*b`, `lo = fma(a,b,-hi)`) + parallel-twiddle quotient `k = round(a * (w/q))` guarantees `r = (hi - kq_hi) + (lo - kq_lo)` has **zero rounding loss** and lies strictly in `(-q, +q)` — requiring **only ONE conditional `+q` fix**.
+2. **AVX2 Magic-Bit `uint64 <-> double` Theorem (`H2`, `UNSAT` over all $2^{52}$ ints):** `vpor(a, 0x4330...) - 2^52` converts 4× 52-bit integers to/from `double` in 2 instructions without AVX-512 `vcvtqq2pd`.
+
+Benchmarking [bench_he_ntt_avx2.c](bench_he_ntt_avx2.c) on a real 50-bit Microsoft SEAL / OpenFHE CKKS NTT prime ($q = 1125899903827969 \equiv 1 \pmod{2^{17}}$) on Zen 3 (`RDTSCP`, **0 mismatches** across 1,000,000 adversarial mulmods & all 16,384 NTT outputs):
+
+| Kernel (50-Bit CKKS/BFV, $q < 2^{50}$) | Scalar `uint128` Baseline | **AXIOM 4-Wide AVX2 `TwoProd-FMA`** | Speedup | Proof (`UNSAT`) |
+| :--- | :---: | :---: | :---: | :---: |
+| **Batched 50-bit MulMod (`f64` domain)** | 7.47 cyc/el *(Barrett)* | **1.29 cyc/el** | **5.79×** | ALL $q < 2^{50}$ (`0.068s`) |
+| **Batched 50-bit MulMod (`u64` I/O)** | 7.47 cyc/el *(Barrett)* | **1.95 cyc/el** | **3.83×** | ALL $q < 2^{50}$ (`0.068s`) |
+| **Full 16,384-Pt CKKS/BFV NTT (`u64` I/O)** | 3,224,648 cyc *(Shoup)* | **707,847 cyc** | **4.56×** | **0 / 16,384 diffs!** |
+
 ---
 
 ## Quick Start (Build, Prove, and Benchmark in ~45 Seconds)
@@ -229,6 +254,13 @@ gcc -O3 -march=native -mfma bench_trig_geom.c -o bench_trig_geom -lm && ./bench_
 # 13. Prove & benchmark the Zero-FP Llama-3-8B Transformer Nonlinearity Engine (0.000% FP instructions!):
 python exp_zero_fp_transformer_proof.py
 gcc -O3 -march=native -mfma bench_zero_fp_transformer.c -o bench_zero_fp_transformer -lm && ./bench_zero_fp_transformer
+
+# 14. Run the End-to-End 100% Zero-FP BitNet-b1.58 Transformer Token Forward Pass (0 FP ops!):
+gcc -O3 -march=native -mfma bench_zero_fp_llm_e2e.c -o bench_zero_fp_llm_e2e -lm && ./bench_zero_fp_llm_e2e
+
+# 15. Prove & benchmark the 4-Wide AVX2 TwoProd-FMA 50-Bit Homomorphic Encryption (CKKS/BFV) NTT Engine:
+python exp_he_twoprod_proof.py
+gcc -O3 -march=native -mfma bench_he_ntt_avx2.c -o bench_he_ntt_avx2 && ./bench_he_ntt_avx2
 ```
 
 ---
@@ -246,6 +278,8 @@ gcc -O3 -march=native -mfma bench_zero_fp_transformer.c -o bench_zero_fp_transfo
 * `exp_gf256_aes_proof.py` / `bench_gf256_aes.c` / `forge_lut.py` — Z3 formal proof (`UNSAT`) of the `0xA0`-Zero `vpminub(s, s-15)` $\mathbb{F}_{2^4}$ Log-Domain Theorem, 32-wide constant-time zero-memory `GF(2^8)` `mul`/`div`/`inv`, `AES`/`SM4` S-boxes, Universal 16-window arbitrary 256-byte LUT (`1.66×–8.54×` vs hot L1 LUT), and automated `0x70`-window AVX2 compiler (`forge_lut.py`).
 * `exp_trig_geom_proof.py` / `bench_trig_geom.c` — Exhaustive proofs and benchmarks for 16-wide Zero-FP pure-integer `log2_add_exp_q88` (`8.05×`), `sin16_q15` (`3.67×`), Shared-$z^2$ `sincos16_q15` (`2.90×`), overflow-proof `bf16_hypot` (`1.17×`), and `0-vdivps` `bf16_atan2_q15` (`1.12×`).
 * `exp_zero_fp_transformer_proof.py` / `bench_zero_fp_transformer.c` — Complete Zero-FP Llama-3-8B Transformer non-GEMM stack (`RMSNorm` `3.81×`, `RoPE` `1.55×`, `SwiGLU` `1.50×`, `Softmax` `1.33×`, `1.48×` total block speedup, `cos >= 0.9999956` vs IEEE-754 `double`, `objdump`-audited **0 FP instructions**!).
+* `bench_zero_fp_llm_e2e.c` — End-to-end 100% Zero-FP BitNet-b1.58 Transformer token forward pass (7 Base-3 GEMVs + 2× RMSNorm + 2× RoPE + 10-Head Attention + SwiGLU): `1.96×` faster than AVX2 FMA3 FP32, `20.0×` smaller weights, `cos = 0.999905`, `0` FP instructions (`objdump` audited).
+* `exp_he_twoprod_proof.py` / `bench_he_ntt_avx2.c` — Z3 formal proofs (`UNSAT` over all $q < 2^{50}$ and all $2^{52}$ ints) and Zen 3 benchmarks for 4-wide AVX2 `TwoProd-FMA` 50-bit CKKS/BFV Homomorphic Encryption modular arithmetic (`5.79×` mulmod, `4.56×` full 16,384-point NTT vs scalar `uint128` Shoup/Barrett, zero AVX-512 IFMA!).
 * `forge.c` / `verify.py` / `hillclimb.py` — Scalar x86-64/BMI2/`PCLMULQDQ` CEGIS superoptimizer with native `VirtualAlloc` JIT emitter and `RDTSCP` benchmarker.
 * `forge_avx2.c` / `verify_avx2_search.py` — Native 256-bit AVX2 SIMD CEGIS superoptimizer (evaluates 4×64b or 8×32b witnesses per hardware instruction).
 * `bench_ntt_e2e.c`, `bench_plonky3_nc.c`, `bench_avx2_ultimate.c`, `bench_inline.c`, `bench_avx2.c`, `bench_bitnet_gemv_v2.c` — Reproducible hardware verification and benchmark suites.
