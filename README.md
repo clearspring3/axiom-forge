@@ -242,6 +242,21 @@ Standard AVX2 `Poly1305` (OpenSSL/BoringSSL/Floodyberry) splits 130 bits into **
 | **16,384 B** *(8-way)* | 1.733 cpb | 0.634 cpb | **0.539 cpb** | **3.21×** / **1.17×** |
 | **65,536 B** *(8-way)* | 1.603 cpb | 0.633 cpb | **0.516 cpb** | **3.10×** / **1.23×** |
 
+### 16. Full 52×52→104-Bit Software AVX-512 IFMA (`SW_MADD52`) for Bitcoin/Ethereum `secp256k1` & ZK-SNARK `BN254`
+
+Upgrading Software-IFMA from 51 bits to **full 52×52→104-bit exact integer MACs** (`B_HI = 2^{104}`, `ULP = 2^{52}`) matches native AVX-512 `vpmadd52luq`/`huq` bit-for-bit on plain AVX2+FMA3! [exp_sw_ifma52_secp256k1_bn254_proof.py](exp_sw_ifma52_secp256k1_bn254_proof.py) formally proves (`0.082s UNSAT`) all 5 theorems:
+
+- **Closed-Interval Boundary Bit-Extraction (`0.015s UNSAT`):** `bits(e + 3*2^51) - bits(3*2^51) == e` holds over the entire closed interval $[-2^{51}, +2^{51}]$ — **even at the exact boundary $e = +2^{51}$** where $3\cdot 2^{51} + 2^{51} = 2^{53}$ crosses into the next IEEE-754 exponent binade (`0x434`)!
+- **`secp256k1` ($p = 2^{256}-2^{32}-977$) Zero-Spill Comba Split-Solinas:** Using $2^{260} \equiv 15632 + 2^{36} \pmod p$, 5×52-bit Comba column-scanning uses only 2 live accumulators (`30` `SW_MADD52` / 4 muls, `20` / 4 squares) and verifies official SEC 2 generator $G$ ($y^2 = x^3 + 7$) + 200,000 adversarial 256-bit tests (`0 errs`).
+- **`BN254` ($p < 2^{254}$) Zero-Spill 5-Limb CIOS Montgomery (`R = 2^{260}`):** Proves inductive closure $a, b < 2P \implies T < 2P < 2^{255}$ (`0.010s UNSAT`) and beats 64-bit `uint128` CIOS on plain AVX2 with **zero AVX-512 IFMA** ([bench_sw_ifma52_secp256k1_bn254.c](bench_sw_ifma52_secp256k1_bn254.c), 200,000 tests, `0 errs`):
+
+| Kernel (1,024-Element Batched Throughput, Zen 3) | Scalar 4×64 `uint128` | **AXIOM 4-Wide `SW_MADD52` (Plain AVX2!)** | Speedup | Proof (`UNSAT` + SEC2/EIP-196) |
+| :--- | :---: | :---: | :---: | :---: |
+| **`secp256k1` `fe_sq` (256-bit squaring)** | 45.08 cyc/sq | **28.24 cyc/sq** *(20 `SW_MADD52` / 4)* | **1.60×** | ALL $2^{104}$ + SEC2 $G$ |
+| **`secp256k1` `fe_mul` (256-bit multiply)** | 49.39 cyc/mul | **34.59 cyc/mul** *(30 `SW_MADD52` / 4)* | **1.43×** | ALL $2^{104}$ + SEC2 $G$ |
+| **`BN254` `mont_mul` (254-bit CIOS)** | 66.67 cyc/mul | **63.52 cyc/mul** *(55 `SW_MADD52` / 4)* | **1.05×** | ALL $2^{104}$ + CIOS Closure |
+| **`BN254` `mont_sq` (254-bit Comba+SOS)** | 70.10 cyc/sq | **69.36 cyc/sq** *(45 `SW_MADD52` / 4)* | **1.01×** | ALL $2^{104}$ + CIOS Closure |
+
 ---
 
 ## Quick Start (Build, Prove, and Benchmark in ~45 Seconds)
@@ -318,6 +333,10 @@ gcc -O3 -march=native bench_mersenne61_avx2.c -o bench_mersenne61_avx2 && ./benc
 # 18. Prove & benchmark Parallel-FMA 3-Limb SW_MADD44 Poly1305 (p = 2^130 - 5, RFC 8439):
 python exp_poly1305_sw_ifma_proof.py
 gcc -O3 -march=native -mfma bench_poly1305_sw_ifma.c -o bench_poly1305_sw_ifma && ./bench_poly1305_sw_ifma
+
+# 19. Prove & benchmark Full 52-Bit SW_MADD52 for Bitcoin/Ethereum secp256k1 & ZK-SNARK BN254:
+python exp_sw_ifma52_secp256k1_bn254_proof.py
+gcc -O3 -march=native -mfma bench_sw_ifma52_secp256k1_bn254.c -o bench_sw_ifma52_secp256k1_bn254 && ./bench_sw_ifma52_secp256k1_bn254
 ```
 
 ---
@@ -340,6 +359,7 @@ gcc -O3 -march=native -mfma bench_poly1305_sw_ifma.c -o bench_poly1305_sw_ifma &
 * `exp_sw_ifma_curve25519_proof.py` / `bench_sw_ifma_curve25519.c` — Z3 formal proofs (`UNSAT`) of Fixed-Exponent IEEE-754 FMA Software AVX-512 IFMA (`vpmadd52` on plain AVX2+FMA3) and 4-wide `Curve25519` (`2.20×` squaring, `1.80×` multiply vs 64-bit `uint128`, verified against official RFC 7748 X25519 test vectors across all 4 parallel lanes!).
 * `exp_mersenne61_forge_proof.py` / `bench_mersenne61_avx2.c` — Z3 formal proofs (`UNSAT`, `0.420s`) and Zen 3 benchmarks for `forge_avx2` Zero-Constant 64-bit unsigned comparison & carry-out theorems plus 3-`vpmuludq` Karatsuba `Mersenne-61` (`4.32×` Carter-Wegman PolyHash at `0.295 cpb`, `2.99×` squaring, `2.75×` 122-bit $\mathbb{F}_{p^2}$ mul).
 * `exp_poly1305_sw_ifma_proof.py` / `bench_poly1305_sw_ifma.c` — Z3 formal proofs (`UNSAT`, `0.019s`, including inductive infinite-message closure) and RFC 8439 benchmarks for 3-limb Parallel-FMA `SW_MADD44` `Poly1305` (9 vs 25 limb muls, `0.516 cpb`, `3.21×` vs `uint128` and `1.18×–1.23×` faster than OpenSSL-style 5-limb 25-`vpmuludq` AVX2!).
+* `exp_sw_ifma52_secp256k1_bn254_proof.py` / `bench_sw_ifma52_secp256k1_bn254.c` — Z3 formal proofs (`UNSAT`, `0.082s`) of full 52×52→104-bit Software AVX-512 IFMA (`SW_MADD52`) including the closed-interval `2^53` boundary theorem, applied to 4-wide `secp256k1` (`1.60×` sq, `1.43×` mul vs `uint128`, verified on SEC 2 $G$) and 4-wide 254-bit `BN254` Montgomery CIOS (`1.05×` vs `uint128`, zero AVX-512 IFMA!).
 * `forge.c` / `verify.py` / `hillclimb.py` — Scalar x86-64/BMI2/`PCLMULQDQ` CEGIS superoptimizer with native `VirtualAlloc` JIT emitter and `RDTSCP` benchmarker.
 * `forge_avx2.c` / `verify_avx2_search.py` — Native 256-bit AVX2 SIMD CEGIS superoptimizer (evaluates 4×64b or 8×32b witnesses per hardware instruction).
 * `bench_ntt_e2e.c`, `bench_plonky3_nc.c`, `bench_avx2_ultimate.c`, `bench_inline.c`, `bench_avx2.c`, `bench_bitnet_gemv_v2.c` — Reproducible hardware verification and benchmark suites.

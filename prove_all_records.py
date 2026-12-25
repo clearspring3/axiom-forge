@@ -240,6 +240,10 @@ def main():
     import exp_poly1305_sw_ifma_proof
     exp_poly1305_sw_ifma_proof.prove_all()
 
+    # 21. Full 52x52->104-Bit SW_MADD52 Software AVX-512 IFMA for Bitcoin/Ethereum secp256k1 & ZK-SNARK BN254
+    import exp_sw_ifma52_secp256k1_bn254_proof
+    exp_sw_ifma52_secp256k1_bn254_proof.prove_all()
+
 
 if __name__ == "__main__":
     main()
