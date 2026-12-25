@@ -14,11 +14,15 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            label: linux-x86-64-avx2
+            label: intel-xeon-avx2-gcc
             cmake_flags: "-DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_AVX512=OFF -DGGML_AVX_VNNI=OFF"
             threads: "1,4"
+          - os: ubuntu-latest
+            label: intel-xeon-avx512-vnni-gcc
+            cmake_flags: "-DGGML_NATIVE=ON"
+            threads: "4"
           - os: macos-15-intel
-            label: intel-x86-64-avx2
+            label: intel-macos-avx2-clang
             cmake_flags: "-DGGML_NATIVE=ON -DGGML_METAL=OFF -DGGML_ACCELERATE=OFF -DGGML_BLAS=OFF"
             threads: "1,4"
     runs-on: ${{ matrix.os }}
@@ -37,26 +41,30 @@ jobs:
         run: |
           git clone --depth 5 --branch perf/avx2-q4_0-sgemm-shifted-sum https://github.com/clearspring3/llama.cpp.git llama_src
           cd llama_src
-          git fetch --depth 5 origin perf/avx2-kquant-ax8
-          git branch perf/avx2-kquant-ax8 FETCH_HEAD
+          git fetch --depth 5 origin perf/avx2-q4_K-8x4-ax8
+          git branch perf/avx2-q4_K-8x4-ax8 FETCH_HEAD
           BASE_SHA=$(git rev-parse HEAD~1)
           git branch base_master "$BASE_SHA"
+          git log -1 --oneline base_master
+          git log -1 --oneline perf/avx2-q4_0-sgemm-shifted-sum
+          git log -1 --oneline perf/avx2-q4_K-8x4-ax8
           mkdir -p models_bench
           curl -sSL -o models_bench/tinyllama.Q4_0.gguf "https://huggingface.co/TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF/resolve/main/tinyllama-1.1b-chat-v1.0.Q4_0.gguf"
           curl -sSL -o models_bench/tinyllama.Q4_K_M.gguf "https://huggingface.co/TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF/resolve/main/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf"
 
-      - name: Build base, PR 35845, and AX8 llama-bench + test-backend-ops
+      - name: Build static self-contained binaries (base, PR #35845, Q4_K 8x4)
         run: |
           cd llama_src
           mkdir -p bins
-          for tag in base_master perf/avx2-q4_0-sgemm-shifted-sum perf/avx2-kquant-ax8; do
+          for tag in base_master perf/avx2-q4_0-sgemm-shifted-sum perf/avx2-q4_K-8x4-ax8; do
             safe=$(echo "$tag" | tr '/' '_')
             git checkout "$tag"
-            cmake -B build -DCMAKE_BUILD_TYPE=Release -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DGGML_OPENMP=OFF ${{ matrix.cmake_flags }}
+            cmake -B build -DBUILD_SHARED_LIBS=OFF -DCMAKE_BUILD_TYPE=Release -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DGGML_OPENMP=OFF ${{ matrix.cmake_flags }}
             cmake --build build --target llama-bench test-backend-ops -j 4
             cp build/bin/llama-bench "bins/llama-bench_${safe}"
             cp build/bin/test-backend-ops "bins/tbo_${safe}"
           done
+          shasum -a 256 bins/llama-bench_*
 
       - name: Verify correctness & run head-to-head llama-bench + test-backend-ops
         run: |
@@ -67,8 +75,8 @@ jobs:
             if [ "$(uname)" = "Darwin" ]; then sysctl -n machdep.cpu.brand_string; else lscpu | grep "Model name"; fi
             echo "--- Correctness: PR #35845 (Q4_0) ---"
             ./bins/tbo_perf_avx2-q4_0-sgemm-shifted-sum test -b CPU -o MUL_MAT -p "type_a=q4_0,type_b=f32,m=(16|128|512),n=(1|4|8|16|64|512)" | tail -n 5
-            echo "--- Correctness: AX8 (Q4_K & Q6_K) ---"
-            ./bins/tbo_perf_avx2-kquant-ax8 test -b CPU -o MUL_MAT -p "type_a=(q4_K|q6_K),type_b=f32,m=(16|128),n=(1|4|8|16)" | tail -n 5
+            echo "--- Correctness: Q4_K 8x4 ---"
+            ./bins/tbo_perf_avx2-q4_K-8x4-ax8 test -b CPU -o MUL_MAT -p "type_a=q4_K,type_b=f32,m=(16|128),n=(1|4|8|16)" | tail -n 5
 
             echo "=== [1] PR #35845: TinyLlama-1.1B Q4_0 (--repack 0, llamafile sgemm) ==="
             echo "-- BASE --"
@@ -76,11 +84,11 @@ jobs:
             echo "-- PR #35845 --"
             ./bins/llama-bench_perf_avx2-q4_0-sgemm-shifted-sum -m models_bench/tinyllama.Q4_0.gguf -t ${{ matrix.threads }} -p 512 -n 64 -r 3 --repack 0 -o md
 
-            echo "=== [2] AX8 (Q4_K + Q6_K): TinyLlama-1.1B Q4_K_M (DEFAULT --repack 1) ==="
+            echo "=== [2] Q4_K 8x4 AVX2: TinyLlama-1.1B Q4_K_M (DEFAULT --repack 1) ==="
             echo "-- BASE --"
             ./bins/llama-bench_base_master -m models_bench/tinyllama.Q4_K_M.gguf -t ${{ matrix.threads }} -p 128,512 -n 64 -r 3 -o md
-            echo "-- AX8 --"
-            ./bins/llama-bench_perf_avx2-kquant-ax8 -m models_bench/tinyllama.Q4_K_M.gguf -t ${{ matrix.threads }} -p 128,512 -n 64 -r 3 -o md
+            echo "-- Q4_K 8x4 --"
+            ./bins/llama-bench_perf_avx2-q4_K-8x4-ax8 -m models_bench/tinyllama.Q4_K_M.gguf -t ${{ matrix.threads }} -p 128,512 -n 64 -r 3 -o md
 
             echo "=== [3] test-backend-ops perf: Q4_0 MUL_MAT (4096x4096 & 4096x14336 n=512) ==="
             echo "-- BASE --"
