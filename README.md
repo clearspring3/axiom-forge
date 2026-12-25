@@ -33,11 +33,20 @@ All 10 theorems are independently re-verified from scratch in ~30 seconds via `p
 | **BitNet b1.58 Cold-DRAM GEMV** | Shifted-Sum `vpmaddubs_epi16(d, x)` fusion (5× pack) | 2-bit pack (4×) on 58.7 MB cold DRAM | **72.53 B MACs/s** *(4 thr, 0% GPU)* | **1.33× vs 2-bit** | ALL `{0,1,2}^2 × int8^2` |
 | **GGUF Q4_0 Signed Unpack** | Parallel sign-extension `((v + 0x78) ^ 0x78)` | GCC `-O3` auto-vec AVX2 | **60.92 B weights/s** *(1 core)* | **1.32×** | ALL 4-bit × 32 |
 
-### 3. Automated Magic-Constant Synthesis (`CEGIS-Const`) on NIST Post-Quantum Crypto
+### 3. NIST Post-Quantum Crypto (FIPS 203 ML-KEM & FIPS 204 ML-DSA) & Monty31 Theorems
 
-With **zero human-supplied magic constants**, `exp_pqc_const_synth.py` uses Z3 + CEGIS to synthesize unknown AVX2 multipliers from scratch:
-* **NIST FIPS 203 ML-KEM (Kyber, $q = 3329$):** Proves 3-op `|out| <= 1664` impossible (`UNSAT`), then synthesizes `M = 10` for a **3-instruction AVX2 Barrett reduction** (`vpmulhrsw(a, 10)` → `vpmullw(t, 3329)` → `vpsubw`, zero shift, zero add — 40% fewer instructions than standard 5-op Kyber Barrett!), formally Z3-proven to keep every 16-bit signed input in `[-2160, +2160]` (`< q`).
-* **NIST FIPS 204 ML-DSA (Dilithium, $q = 8380417$):** Synthesizes 32-bit reciprocal `M = 0x3ffbec14` (`shift = 53`), formally Z3-proven over all $2^{32}$ unsigned 32-bit integers.
+With **zero human-supplied magic constants**, `exp_pqc_const_synth.py` and `exp_pqc_zk_breakthroughs.py` synthesize and Z3-prove (`UNSAT`) brand-new AVX2 Post-Quantum Cryptography & ZK kernels:
+
+| Target | Discovery | Baseline | Baseline | **AXIOM-FORGE** | Speedup | Z3 Proof (`UNSAT`) |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: |
+| **ML-KEM-1024 `Compress_5` (256c)** | **2-op** 16-lane `vpmulhrsw(x, 315) & 31` | 32-bit AVX2 reciprocal | 95.15 cyc | **13.31 cyc** | **7.15×** | ALL 3,329 inputs |
+| **ML-KEM-768 `Compress_4` (256c)** | 16-lane `(vpmulhuw(x, 630) + 1) >> 1 & 15` | 32-bit AVX2 reciprocal | 94.36 cyc | **16.06 cyc** | **5.87×** | ALL 3,329 inputs |
+| **ML-KEM `Decompress_{4,5,10,11}`** | **2-op** 16-lane `vpmulhrsw(y << (15-d), 3329)` | Multiply + add + shift | — | **2 ops / 16c** | — | ALL $2^d$ inputs |
+| **ML-KEM `poly_reduce` (256c)** | **3-op** `vpmulhrsw(a, 10)` → `vpmullw` → `vpsubw` | Official `pq-crystals` 4-op AVX2 | 23.06 cyc | **20.17 cyc** | **1.14×** | ALL 65,536 `i16` |
+| **ML-DSA `reduce32` (latency)** | Zero-multiplier `(a-(t<<23))+((t<<13)-t)` | Official `pq-crystals` `vpmulld` | 8.17 cyc | **7.31 cyc** | **1.12×** | ALL valid `i32` |
+| **BabyBear & KoalaBear `q = prod·μ`** | Involution $P^{-1} \equiv 1 + 2^k + 2^{31} \pmod{2^{32}}$ | `vpmuludq(prod, MU)` (needs `MU`) | 6 `vpmuludq` | **4 `vpmuludq`, 0 `MU`** | *(Intel port-0 win)* | ALL $2^{64}$ inputs |
+
+* **NIST FIPS 204 ML-DSA (Dilithium, $q = 8380417$):** `exp_pqc_const_synth.py` also synthesizes full unsigned 32-bit reciprocal `M = 0x3ffbec14` (`shift = 53`), Z3-proven over all $2^{32}$ inputs.
 
 ---
 
