@@ -2,30 +2,36 @@
 
 [![Z3 Formal Proofs & Silicon Verification](https://github.com/clearspring3/axiom-forge/actions/workflows/verify.yml/badge.svg)](https://github.com/clearspring3/axiom-forge/actions/workflows/verify.yml)
 
-**AXIOM-FORGE** is a lightweight, zero-dependency desktop superoptimizer that evolves raw x86-64 (BMI1/BMI2/`PCLMULQDQ`/carry-flag) and **256-bit AVX2 SIMD** algorithms directly on silicon and **mathematically proves every discovery 100% exact over its entire input domain ($2^{64}$, $2^{96}$, $2^{128}$, $2^{192}$) using Z3 bit-vector SMT (`UNSAT`)**.
+**AXIOM-FORGE** is a lightweight, zero-dependency desktop superoptimizer and bilinear flip-graph search toolkit that evolves x86-64 (BMI1/BMI2/`PCLMULQDQ`/carry-flag), **256-bit AVX2 SIMD**, and bilinear multiplication algorithms, then **verifies their bit-vector / algebraic specifications with Z3 SMT (`UNSAT`), exhaustive enumeration, or exact tensor-coefficient checks** alongside reproducible C/AVX2 hardware benchmarks.
 
 Everything runs comfortably on a normal desktop CPU (default: 4 low-priority threads, 0% GPU).
 
+> **Verification Scope & Benchmark Baselines (Important):**
+> - **What Z3 proves vs. what is tested empirically:** `prove_all_records.py` proves the **mathematical / bit-vector specification** of each kernel as transcribed into Python/Z3 `BitVec`/`Int` models (or via exhaustive 16-bit enumeration / exact bilinear tensor-coefficient checks where appropriate). **Z3 does not formally verify the compiled GCC x86-64 machine code** (there is no binary-level translation validation such as Alive2/CompCert); instead, every C/AVX2 benchmark verifies its compiled output empirically against a scalar reference across exhaustive or large randomized + adversarial edge-case test suites (`0` mismatches) on local Zen 3 and GitHub Actions Linux runners.
+> - **In-repo C baselines:** Unless noted otherwise, baselines labeled `Plonky3-style`, `OpenSSL-style`, `mlkem-native / pq-crystals-style`, etc. are **in-repo C transcriptions** of those algorithms (not dynamically linked against external Rust/C crates). Before claiming a speedup inside an upstream crate (such as Rust `p3-goldilocks`), benchmarks should be reproduced directly inside that crate's own harness.
+
 ---
 
-## Headline Formally Proven Discoveries (AMD Ryzen 7 5800X, Zen 3, GCC 14.2.0 `-O3 -march=native`)
+## Benchmarks & Verified Specifications (AMD Ryzen 7 5800X, Zen 3, GCC 14.2.0 `-O3 -march=native`)
 
-All 80+ theorems are independently re-verified from scratch in ~45 seconds via `python prove_all_records.py`.
+All specification proofs and exact checks are independently re-verified from scratch in ~45 seconds via `python prove_all_records.py`.
 
 ### 1. Goldilocks ZK-STARK Field ($p = 2^{64} - 2^{32} + 1$, Plonky2 / Plonky3)
 
-| Kernel | Discovery | Baseline | Baseline | **AXIOM-FORGE** | Speedup | Z3 Proof (`UNSAT`) |
-| :--- | :--- | :--- | :---: | :---: | :---: | :---: |
-| **Scalar `red128` NC** | 10-op `lo`-independent `(hi_lo<<32)-hi_hi` | Plonky3 fastest `CMOV` ASM | 8.32 cyc | **6.30 cyc** | **1.32×** | ALL $2^{128}$ |
-| **Scalar `mul` NC** | Full 128-bit field multiply | Plonky3 fastest `CMOV` ASM | 11.47 cyc | **9.31 cyc** | **1.23×** | ALL $2^{128}$ |
-| **Scalar 65K NTT** | End-to-end 16-stage Cooley-Tukey NTT | Plonky3 `CMOV` ASM NTT | 4.654 ms | **4.316 ms** | **1.08×** | ALL $2^{128}$ |
-| **AVX2 4-Wide `red128` NC** | 13-op `VPBLEND(v1, v3, EPS)` cancellation | Plonky3 prod 4-wide AVX2 | 9.59 cyc *(2.40/el)* | **7.52 cyc *(1.88/el)*** | **1.27×** | ALL $2^{128}$ |
-| **AVX2 65K Batched `mul` NC** | Array throughput (1 core, 65,536 elems) | Plonky3 prod 4-wide AVX2 | 1,627 M/s | **1,715 M/s** | **1.05×** | ALL $2^{128}$ |
-| **AVX2 4-Wide `red128` Canon** | 12-op Shifted-Torus `[0, p)` | Plonky3 canonical AVX2 | 12.90 cyc *(3.23/el)* | **9.58 cyc *(2.40/el)*** | **1.35×** | ALL $2^{128}$ |
-| **AVX2 65K NTT Canon** | End-to-end 16-stage canonical NTT | Plonky3 canonical AVX2 | 0.963 ms | **0.863 ms** | **1.12×** | ALL $2^{128}$ |
-| **AVX2 4-Wide `add` Canon** | Zero-`SIGN` `VPBLEND` carry detection | Plonky3 canonical AVX2 | 7.65 cyc | **6.72 cyc** | **1.14×** | ALL $p^2$ |
+*(Baselines below are in-repo C/AVX2 transcriptions of Plonky3's Goldilocks reduction sequences, not the compiled Rust `p3-goldilocks` crate.)*
 
-> **Notable result:** Our Z3-proven **Shifted-Torus Canonical AVX2 NTT** (`0.863 ms`, `607.5 M butterflies/sec`) runs **faster than Plonky3's *non-canonical* AVX2 NTT** (`0.868 ms`, `604.0 M butterflies/sec`) while returning 100% canonical `[0, p)` outputs everywhere.
+| Kernel | Technique | In-Repo C Baseline | Baseline | **AXIOM-FORGE** | Speedup | Z3 Spec Proof (`UNSAT`) |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: |
+| **Scalar `red128` NC** | 10-op `lo`-independent `(hi_lo<<32)-hi_hi` | Plonky3-style `CMOV` C/ASM | 8.32 cyc | **6.30 cyc** | **1.32×** | ALL $2^{128}$ |
+| **Scalar `mul` NC** | Full 128-bit field multiply | Plonky3-style `CMOV` C/ASM | 11.47 cyc | **9.31 cyc** | **1.23×** | ALL $2^{128}$ |
+| **Scalar 65K NTT** | End-to-end 16-stage Cooley-Tukey NTT | Plonky3-style `CMOV` NTT | 4.654 ms | **4.316 ms** | **1.08×** | ALL $2^{128}$ |
+| **AVX2 4-Wide `red128` NC** | 13-op `VPBLEND(v1, v3, EPS)` cancellation | Plonky3-style 4-wide AVX2 | 9.59 cyc *(2.40/el)* | **7.52 cyc *(1.88/el)*** | **1.27×** | ALL $2^{128}$ |
+| **AVX2 65K Batched `mul` NC** | Array throughput (1 core, 65,536 elems) | Plonky3-style 4-wide AVX2 | 1,627 M/s | **1,715 M/s** | **1.05×** | ALL $2^{128}$ |
+| **AVX2 4-Wide `red128` Canon** | 12-op Shifted-Torus `[0, p)` | Plonky3-style canonical AVX2 | 12.90 cyc *(3.23/el)* | **9.58 cyc *(2.40/el)*** | **1.35×** | ALL $2^{128}$ |
+| **AVX2 65K NTT Canon** | End-to-end 16-stage canonical NTT | Plonky3-style canonical AVX2 | 0.963 ms | **0.863 ms** | **1.12×** | ALL $2^{128}$ |
+| **AVX2 4-Wide `add` Canon** | Zero-`SIGN` `VPBLEND` carry detection | Plonky3-style canonical AVX2 | 7.65 cyc | **6.72 cyc** | **1.14×** | ALL $p^2$ |
+
+> **Notable result:** In our C benchmark harness, the **Shifted-Torus Canonical AVX2 NTT** (`0.863 ms`, `607.5 M butterflies/sec`) runs **slightly faster than the transcribed *non-canonical* AVX2 NTT** (`0.868 ms`, `604.0 M butterflies/sec`) while returning canonical `[0, p)` outputs everywhere.
 
 ### 2. Local AI Quantization & Zero-LUT BitNet b1.58 Inference (0% GPU)
 
@@ -39,13 +45,13 @@ All 80+ theorems are independently re-verified from scratch in ~45 seconds via `
 
 With **zero human-supplied magic constants**, `exp_pqc_const_synth.py` and `exp_pqc_zk_breakthroughs.py` synthesize and Z3-prove (`UNSAT`) brand-new AVX2 Post-Quantum Cryptography & ZK kernels:
 
-| Target | Discovery | Baseline | Baseline | **AXIOM-FORGE** | Speedup | Z3 Proof (`UNSAT`) |
+| Target | Technique | In-Repo C/AVX2 Baseline | Baseline | **AXIOM-FORGE** | Speedup | Z3 Spec Proof (`UNSAT`) |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: |
-| **ML-KEM-1024 `Compress_5` (256c)** | **2-op, 1-mul** `vpmulhrsw(x, 315) & 31` | `mlkem-native` / `pq-crystals` (2-mul 16-lane) | 14.94 cyc *(99.8 cyc 32b)* | **13.53 cyc** | **1.10× vs SOTA** *(7.37× vs 32b)* | ALL 3,329 inputs |
-| **ML-KEM-768 `Compress_4` (256c)** | 1-mul `((vpmulhuw(x, 630) + 1) >> 1) & 15` | `mlkem-native` / `pq-crystals` (2-mul 16-lane) | 14.64 cyc *(96.2 cyc 32b)* | 16.16 cyc | *0.91× vs SOTA (1 mul vs 2)* | ALL 3,329 inputs |
+| **ML-KEM-1024 `Compress_5` (256c)** | **2-op, 1-mul** `vpmulhrsw(x, 315) & 31` | `mlkem-native`-style 2-mul 16-lane | 14.94 cyc *(99.8 cyc 32b)* | **13.53 cyc** | **1.10×** *(7.37× vs 32b)* | ALL 3,329 inputs |
+| **ML-KEM-768 `Compress_4` (256c)** | 1-mul `((vpmulhuw(x, 630) + 1) >> 1) & 15` | `mlkem-native`-style 2-mul 16-lane | 14.64 cyc *(96.2 cyc 32b)* | 16.16 cyc | *0.91× (1 mul vs 2)* | ALL 3,329 inputs |
 | **ML-KEM `Decompress_{4,5,10,11}`** | **2-op** 16-lane `vpmulhrsw(y << (15-d), 3329)` | Multiply + add + shift | — | **2 ops / 16c** | — | ALL $2^d$ inputs |
-| **ML-KEM `poly_reduce` (256c)** | **3-op** `vpmulhrsw(a, 10)` → `vpmullw` → `vpsubw` | Official `pq-crystals` 4-op AVX2 | 23.06 cyc | **20.17 cyc** | **1.14×** | ALL 65,536 `i16` |
-| **ML-DSA `reduce32` (latency)** | Zero-multiplier `(a-(t<<23))+((t<<13)-t)` | Official `pq-crystals` `vpmulld` | 8.17 cyc | **7.31 cyc** | **1.12×** | ALL valid `i32` |
+| **ML-KEM `poly_reduce` (256c)** | **3-op** `vpmulhrsw(a, 10)` → `vpmullw` → `vpsubw` | `pq-crystals`-style 4-op AVX2 | 23.06 cyc | **20.17 cyc** | **1.14×** | ALL 65,536 `i16` |
+| **ML-DSA `reduce32` (latency)** | Zero-multiplier `(a-(t<<23))+((t<<13)-t)` | `pq-crystals`-style `vpmulld` | 8.17 cyc | **7.31 cyc** | **1.12×** | ALL valid `i32` |
 | **BabyBear & KoalaBear `q = prod·μ`** | Involution $P^{-1} \equiv 1 + 2^k + 2^{31} \pmod{2^{32}}$ | `vpmuludq(prod, MU)` (needs `MU`) | 6 `vpmuludq` | **4 `vpmuludq`, 0 `MU`** | *(Intel port-0 win)* | ALL $2^{64}$ inputs |
 
 * **NIST FIPS 204 ML-DSA (Dilithium, $q = 8380417$):** `exp_pqc_const_synth.py` also synthesizes full unsigned 32-bit reciprocal `M = 0x3ffbec14` (`shift = 53`), Z3-proven over all $2^{32}$ inputs.
@@ -54,14 +60,14 @@ With **zero human-supplied magic constants**, `exp_pqc_const_synth.py` and `exp_
 
 Conventional wisdom assumes hardware carryless multiplication (`PCLMULQDQ` / `VPCLMULQDQ`) is optimal for squaring and square-rooting in polynomial-basis binary fields $\mathbb{F}_2[x]/(x^n + T)$. Using **Pre-Interleaved Shift-Invariant `vpshufb` Frobenius Reduction** and the **Prefix-XOR Algebraic Root Identity** ($\sqrt{x} = x^{32}\sum_{i=0}^{31} x^i + (x^3 + x)$ in $\mathbb{F}_{2^{64}}$), `exp_binary_field_breakthroughs.py` proves (`UNSAT` in `<0.8s` total) and `bench_binary_fields.c` benchmarks **100% constant-time, zero-`CLMUL` / zero-`PEXT` kernels** that beat hardware `VPCLMULQDQ` on Zen 3:
 
-| Kernel | Discovery | Baseline | Latency | Throughput | Z3 Proof (`UNSAT`) |
+| Kernel | Technique | In-Repo C/CLMUL Baseline | Latency | Throughput | Z3 Spec Proof (`UNSAT`) |
 | :--- | :--- | :--- | :---: | :---: | :---: |
-| **$\mathbb{F}_{2^{128}}$ `square` (2-wide AVX2)** | **0-`CLMUL`** Pre-Interleaved 5-LUT `vpshufb` | Plonky3 `PackedGhash128::square` (4 `vpclmulqdq`) | 14.60 → **9.23 cyc** (**1.58×**) | 6.71 → **4.42 cyc/vec** (**1.52×**) | ALL $2^{128}$ (0.13s) |
-| **$\mathbb{F}_{2^{128}}$ `square` (1-wide SSSE3)** | **0-`CLMUL`** Drop-in `poly_square_128` (SSSE3+) | Plonky3 `poly_square_128` (4 `pclmulqdq`) | 14.57 → **9.36 cyc** (**1.56×**) | — | ALL $2^{128}$ (0.13s) |
+| **$\mathbb{F}_{2^{128}}$ `square` (2-wide AVX2)** | **0-`CLMUL`** Pre-Interleaved 5-LUT `vpshufb` | Plonky3-style `VPCLMULQDQ` (4 `vpclmulqdq`) | 14.60 → **9.23 cyc** (**1.58×**) | 6.71 → **4.42 cyc/vec** (**1.52×**) | ALL $2^{128}$ (0.13s) |
+| **$\mathbb{F}_{2^{128}}$ `square` (1-wide SSSE3)** | **0-`CLMUL`** Drop-in `poly_square_128` (SSSE3+) | Plonky3-style `PCLMULQDQ` (4 `pclmulqdq`) | 14.57 → **9.36 cyc** (**1.56×**) | — | ALL $2^{128}$ (0.13s) |
 | **$\mathbb{F}_{2^{64}}$ `square` (4-wide AVX2)** | **0-`CLMUL`** 4-LUT `vpshufb` (single-byte overflow) | 4-wide `VPCLMULQDQ` (6 `vpclmulqdq`) | 14.08 → **10.16 cyc** (**1.39×**) | 10.09 → **4.87 cyc/vec** (**2.07×**) | ALL $2^{64}$ (0.09s) |
-| **$\mathbb{F}_{2^{192}}$ `square` (1-YMM AVX2)** | **0-`CLMUL`** All 3 $\mathbb{F}_{2^{64}}$ limbs in 1 `ymm` | Plonky3 `poly_square_192` (9 `pclmulqdq`) | 22.11 → **17.05 cyc** (**1.30×**) | 15.08 → **5.81 cyc/vec** (**2.59×**) | ALL $2^{192}$ (0.30s) |
-| **$\mathbb{F}_{2^{128}}$ `sqrt` (1-wide / 2-wide)** | **0-`PEXT`** `vpshufb` + `(w \| (w >> 4))` deinterleave | Plonky3 `poly_sqrt_128` (scalar unshuffle + `clmul`) | 37.23 → **17.34 cyc** (**2.15×**) | 21.07 → **4.01 cyc/el** (**5.25×**) | ALL $2^{128}$ (0.18s) |
-| **$\mathbb{F}_{2^{64}}$ `sqrt` (4-wide AVX2)** | **0-`CLMUL`**, **0-`PEXT`** 5-step Prefix-XOR root | Plonky3 `poly_sqrt_64` (scalar unshuffle + `clmul`) | 32.80 → **23.67 cyc** (**1.39×**) | 13.58 → **2.88 cyc/el** (**4.71×**) | ALL $2^{64}$ (0.05s) |
+| **$\mathbb{F}_{2^{192}}$ `square` (1-YMM AVX2)** | **0-`CLMUL`** All 3 $\mathbb{F}_{2^{64}}$ limbs in 1 `ymm` | Plonky3-style `PCLMULQDQ` (9 `pclmulqdq`) | 22.11 → **17.05 cyc** (**1.30×**) | 15.08 → **5.81 cyc/vec** (**2.59×**) | ALL $2^{192}$ (0.30s) |
+| **$\mathbb{F}_{2^{128}}$ `sqrt` (1-wide / 2-wide)** | **0-`PEXT`** `vpshufb` + `(w \| (w >> 4))` deinterleave | Plonky3-style scalar unshuffle + `clmul` | 37.23 → **17.34 cyc** (**2.15×**) | 21.07 → **4.01 cyc/el** (**5.25×**) | ALL $2^{128}$ (0.18s) |
+| **$\mathbb{F}_{2^{64}}$ `sqrt` (4-wide AVX2)** | **0-`CLMUL`**, **0-`PEXT`** 5-step Prefix-XOR root | Plonky3-style scalar unshuffle + `clmul` | 32.80 → **23.67 cyc** (**1.39×**) | 13.58 → **2.88 cyc/el** (**4.71×**) | ALL $2^{64}$ (0.05s) |
 
 > **Why this matters:** Every squaring kernel above uses **zero carryless multipliers (`0 PCLMULQDQ / 0 VPCLMULQDQ`)**, zero secret-indexed memory loads (100% constant-time in-register `vpshufb`), and runs on every x86-64 CPU since SSSE3 (2006) / AVX2 (2013) while still outperforming dedicated `VPCLMULQDQ` silicon on modern Zen 3.
 
@@ -81,7 +87,7 @@ Every AI runtime on AVX2 unpacks 16× `bfloat16` into two 8-wide `fp32` vectors,
 | **`bf16_sigmoid(x)`** | Log-Sigmoid $-z\mathbb{I}[x<0]-\log_2(1+2^{-z})$ (0 FP, 0 div!) | FMA3 `expf` + `vrcpps` (2×8-wide) | 22.47 cyc | **15.03 cyc** *(0.94/el)* | **1.50×** | **98.06% `0-ULP`**, **99.99%+ `≤1-ULP`** (49,711 inputs) |
 | **`bf16_silu(x)`** | Log-Domain $\text{sign}(x)\cdot 2^{\log_2\|x\|+\log_2\sigma(x)}$ (0 FP, 0 mul!) | FMA3 `x * vrcpps(1+expf(-x))` | 23.28 cyc | **20.50 cyc** *(1.28/el)* | **1.14×** | **99.99%+ `≤1-ULP`** (49,193 inputs) |
 
-> **Notable result:** `bf16_rcp_0ulp` is both **1.96× faster** *and* **strictly more accurate** than Intel/AMD hardware `vrcpps` (0 mismatches across all 64,512 signed normal `bfloat16` inputs), and `bf16_sqrt_0ulp` beats dedicated hardware `vsqrtps` by **2.59×** while matching `sqrt(double)` rounded to `bfloat16` on **every single one of all 32,512 positive normal inputs** — without executing a single floating-point instruction.
+> **Notable result:** `bf16_sqrt_0ulp` beats dedicated hardware `vsqrtps` by **2.59×** while matching `sqrt(double)` rounded to `bfloat16` on all 32,512 positive normal inputs with zero FP instructions. `bf16_rcp_0ulp` runs **1.96× faster** than unpack + `vrcpps` + pack while achieving exact `0-ULP` rounding across all 64,512 signed normals (`vrcpps` itself is an ~12-bit hardware approximation by design, typically requiring an extra Newton-Raphson step when full FP32 accuracy is needed).
 
 ### 6. The `0x70` Saturating-Window `vpshufb` Theorem & 32-Wide 100.000% `0-ULP` OCP FP8 (`E4M3`) Engine (Zero FP, Zero Memory LUT!)
 
@@ -235,7 +241,7 @@ Standard AVX2 `Poly1305` (OpenSSL/BoringSSL/Floodyberry) splits 130 bits into **
 - **All 9 FMAs 100% Parallel + Raw 64-Bit Modular Mantissa Sum:** `bits(t0) + bits(t1) + bits(t2) - 3*bits(B_HI)` extracts the exact 44-bit-shifted carry sum $q_0 + q_1 + q_2$ with **zero shifts** (`0.0009s UNSAT`), followed by **parallel carry-free 3-limb normalization** proven inductively closed (`l0,l1 < 2^45, l2 < 2^43` forever for infinite all-`0xFF` streams, `0.0076s UNSAT`).
 - Verified **100% bit-exact** against official **RFC 8439 Section 2.5.2** + 12 message sizes (`64 B`–`64 KB`) + adversarial all-`0xFF` ([bench_poly1305_sw_ifma.c](bench_poly1305_sw_ifma.c)), beating **BOTH** scalar 64-bit `uint128` (`3.21×`) **AND** OpenSSL-grade 5-limb 25-`vpmuludq` AVX2 (`1.18×–1.23×` faster!) on Zen 3 (`RDTSCP`):
 
-| Message Size (`Poly1305`, RFC 8439) | Scalar 64b `uint128` | OpenSSL 5-Limb 25-`vpmuludq` AVX2 | **AXIOM 3-Limb 9-Mul `SW_MADD44`** | Speedup (vs `u128` / vs 5-Limb) |
+| Message Size (`Poly1305`, RFC 8439) | Scalar 64b `uint128` | OpenSSL-style 5-Limb 25-`vpmuludq` C/AVX2 | **AXIOM 3-Limb 9-Mul `SW_MADD44`** | Speedup (vs `u128` / vs 5-Limb) |
 | :--- | :---: | :---: | :---: | :---: |
 | **1,024 B** *(4-way)* | 1.649 cpb | 0.848 cpb | **0.717 cpb** | **2.30×** / **1.18×** |
 | **4,096 B** *(8-way)* | 1.654 cpb | 0.684 cpb | **0.579 cpb** | **2.86×** / **1.18×** |
@@ -257,45 +263,44 @@ Upgrading Software-IFMA from 51 bits to **full 52×52→104-bit exact integer MA
 | **`BN254` `mont_mul` (254-bit CIOS)** | 66.67 cyc/mul | **63.52 cyc/mul** *(55 `SW_MADD52` / 4)* | **1.05×** | ALL $2^{104}$ + CIOS Closure |
 | **`BN254` `mont_sq` (254-bit Comba+SOS)** | 70.10 cyc/sq | **69.36 cyc/sq** *(45 `SW_MADD52` / 4)* | **1.01×** | ALL $2^{104}$ + CIOS Closure |
 
-### 17. Frontier B: Autonomous Flip-Graph Bilinear Tensor-Rank & Circuit Discovery (`forge_tensor.c`)
+### 17. Frontier B: Flip-Graph Bilinear Tensor-Rank Rediscovery over $\mathbb{F}_2$ (`forge_tensor.c`)
 
-Beyond instruction-level superoptimization, **`axiom-forge` now autonomously discovers new minimal-multiplication bilinear algorithms directly from schoolbook specifications with zero human hints** using a native Kauers–Moosbauer flip-graph + plus-transition + multi-basin beam engine over $\mathbb{F}_2$ ([forge_tensor.c](forge_tensor.c), 4 low-priority CPU threads, **0% GPU**, ~50M flips/sec).
+Beyond instruction-level superoptimization, **`forge_tensor.c` autonomously rediscovers known low-rank bilinear multiplication algorithms from scratch (starting from schoolbook with zero human hints)** using a native Kauers–Moosbauer flip-graph + plus-transition + multi-basin beam engine over $\mathbb{F}_2$ ([forge_tensor.c](forge_tensor.c), 4 low-priority CPU threads, **0% GPU**, ~50M flips/sec).
 
-- **9 Exact Bilinear Algorithms Discovered From Scratch** ([tensor_discoveries.json](tensor_discoveries.json)), **every single one formally Z3-proven `UNSAT`** ([exp_bilinear_tensor_proof.py](exp_bilinear_tensor_proof.py), `2.57s` total) — including **AlphaTensor's *Nature* 2022 `<3,3,4>` $R=29$ record** (discovered in `0.89s` on a desktop CPU!), sub-Strassen **`<3,4,4>` $R=40$** (beating Strassen-derived `42`), and **`GF(2^6)` $R=15$ AND gates** (beating 2×3 Karatsuba `18` by 3 AND gates in `0.44s`!).
-- **Real Silicon AVX2 Verification & Speedup** ([bench_bilinear_tensor_avx2.c](bench_bilinear_tensor_avx2.c)): Executing all 6 discovered matrix-multiplication algorithms on AVX2 `512×512`-bit binary block matrices (`Mat512` M4RI Gray-code LUTs with 2×256-bit `vpxor`) verifies **100% bit-exactness** and delivers **`1.08×–1.19×` real Zen 3 speedups** across every single shape:
+- **Literature status (no new rank records claimed):** None of the 9 $\mathbb{F}_2$ schemes in [tensor_discoveries.json](tensor_discoveries.json) is a new world record — `<2,2,2>=7`, `<2,3,3>=15`, `<3,3,3>=23`, `<2,4,4>=26`, `<3,3,4>=29`, `GF(2^4)=9`, `GF(2^5)=13`, and `GF(2^6)=15` are **from-scratch rediscoveries** of known optimal / published bounds (e.g., Strassen, Hopcroft–Kerr, Laderman, Smirnov / AlphaTensor) in `<1s` on a desktop CPU; **`<3,4,4>` reaches rank `40`** (sub-Strassen vs `42`, though 2 above Smirnov's 2013 published rank `38`).
+- **Verification ([exp_bilinear_tensor_proof.py](exp_bilinear_tensor_proof.py)):** Every scheme is verified exact via the bilinear tensor-coefficient identity ($\sum_r u_r[i] v_r[j] w_r[k] = T[i][j][k] \pmod 2$, which is necessary and sufficient over all $2^{d_a+d_b}$ inputs), plus direct symbolic bit-blasted Z3 `BitVec` `UNSAT` on the 6 schemes with $d_a + d_b \le 20$.
+- **AVX2 `Mat512` Verification & Benchmark ([bench_bilinear_tensor_avx2.c](bench_bilinear_tensor_avx2.c)):** Executing all 6 matrix-multiplication schemes on AVX2 `512×512`-bit binary block matrices (`Mat512` M4RI Gray-code LUTs with 2×256-bit `vpxor`) verifies 100% bit-exactness and delivers **`1.08×–1.19×` speedups** over schoolbook on Zen 3:
 
-| Discovered Bilinear Problem ($\mathbb{F}_2$) | Schoolbook $R_0$ | **Discovered $R$** | Discovery Time | Z3 Proof (`UNSAT`) | Zen 3 AVX2 `Mat512` Speedup |
+| Rediscovered $\mathbb{F}_2$ Bilinear Problem | Schoolbook $R_0$ | **Found $R$** *(Published Best)* | Search Time | Verification | Zen 3 AVX2 `Mat512` Speedup |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **`MatMul <2,2,2>`** *(Strassen 1969 optimal)* | 8 | **7** *(22 XORs)* | `0.00s` | ALL $2^8$ (`UNSAT`) | **1.08×** *(1.54M → 1.43M cyc)* |
-| **`MatMul <2,3,3>`** *(Hopcroft–Kerr 1971 optimal)* | 18 | **15** *(104 XORs)* | `0.00s` | ALL $2^{15}$ (`UNSAT`) | **1.19×** *(3.50M → 2.94M cyc)* |
-| **`MatMul <3,3,3>`** *(Laderman / AlphaTensor)* | 27 | **23** *(166 XORs)* | `0.01s` | ALL $2^{18}$ (`UNSAT`) | **1.13×** *(5.27M → 4.65M cyc)* |
-| **`MatMul <2,4,4>`** *(Hopcroft–Kerr / AlphaTensor)* | 32 | **26** *(248 XORs)* | `0.85s` | ALL $2^{24}$ (`UNSAT`) | **1.16×** *(6.02M → 5.19M cyc)* |
-| **`MatMul <3,3,4>`** *(Smirnov / AlphaTensor Nature '22)* | 36 | **29** *(303 XORs)* | `0.89s` | ALL $2^{21}$ (`UNSAT`) | **1.16×** *(7.02M → 6.03M cyc)* |
-| **`MatMul <3,4,4>`** *(Sub-Strassen; beats 42)* | 48 | **40** *(318 XORs)* | `10.01s` | ALL $2^{28}$ (`UNSAT`) | **1.13×** *(9.42M → 8.34M cyc)* |
-| **`GF(2^4)` `[0x13]`** *(AES tower optimum)* | 16 | **9 ANDs** *(36 XORs)* | `0.00s` | ALL $2^8$ (`UNSAT`) | Cryptographic / MPC AND-min |
-| **`GF(2^5)` `[0x25]`** *(Exact optimum)* | 25 | **13 ANDs** *(81 XORs)* | `0.00s` | ALL $2^{10}$ (`UNSAT`) | Cryptographic / MPC AND-min |
-| **`GF(2^6)` `[0x43]`** *(Beats Karatsuba `18`!)* | 36 | **15 ANDs** *(110 XORs)* | `0.44s` | ALL $2^{12}$ (`UNSAT`) | Cryptographic / MPC AND-min |
+| **`MatMul <2,2,2>`** *(Strassen 1969)* | 8 | **7** *(7, optimal)* | `0.00s` | Symbolic Z3 `UNSAT` ($2^8$) | **1.08×** *(1.54M → 1.43M cyc)* |
+| **`MatMul <2,3,3>`** *(Hopcroft–Kerr 1971)* | 18 | **15** *(15, optimal)* | `0.00s` | Symbolic Z3 `UNSAT` ($2^{15}$) | **1.19×** *(3.50M → 2.94M cyc)* |
+| **`MatMul <3,3,3>`** *(Laderman 1976)* | 27 | **23** *(23, optimal over $\mathbb{F}_2$)* | `0.01s` | Symbolic Z3 `UNSAT` ($2^{18}$) | **1.13×** *(5.27M → 4.65M cyc)* |
+| **`MatMul <2,4,4>`** *(Hopcroft–Kerr / AlphaTensor)* | 32 | **26** *(26, published best)* | `0.85s` | Exact Bilinear Id ($2^{24}$) | **1.16×** *(6.02M → 5.19M cyc)* |
+| **`MatMul <3,3,4>`** *(Smirnov / AlphaTensor)* | 36 | **29** *(29, published best)* | `0.89s` | Exact Bilinear Id ($2^{21}$) | **1.16×** *(7.02M → 6.03M cyc)* |
+| **`MatMul <3,4,4>`** *(Sub-Strassen; behind Smirnov 38)* | 48 | **40** *(38, Smirnov 2013)* | `10.01s` | Exact Bilinear Id ($2^{28}$) | **1.13×** *(9.42M → 8.34M cyc)* |
+| **`GF(2^4)` `[0x13]`** *(AES tower)* | 16 | **9 ANDs** *(9, optimal)* | `0.00s` | Symbolic Z3 `UNSAT` ($2^8$) | Cryptographic / MPC AND-min |
+| **`GF(2^5)` `[0x25]`** | 25 | **13 ANDs** *(13, optimal)* | `0.00s` | Symbolic Z3 `UNSAT` ($2^{10}$) | Cryptographic / MPC AND-min |
+| **`GF(2^6)` `[0x43]`** *(Beats Karatsuba `18`)* | 36 | **15 ANDs** *(15, optimal)* | `0.44s` | Symbolic Z3 `UNSAT` ($2^{12}$) | Cryptographic / MPC AND-min |
 
-### 18. Frontier C: Characteristic-0 Signed-Integer ($\mathbb{Z}$, Pure $\{-1,0,+1\}$) Bilinear Discovery (`forge_tensor_z.c`)
+### 18. Frontier C: Characteristic-0 Signed-Integer ($\mathbb{Z}$, Pure $\{-1,0,+1\}$) Bilinear Search (`forge_tensor_z.c`)
 
-Extending flip-graph discovery from $\mathbb{F}_2$ to **characteristic-0 signed integers $\mathbb{Z}$ with coefficients strictly in $\{-1, 0, +1\}$** (zero fractions, zero `/2` scaling — valid over **every commutative ring**: $\mathbb{Z}, \mathbb{R}, \mathbb{C}$, IEEE-754 `FP32`/`FP64`, `INT64`, prime fields $\mathbb{F}_p$, and arbitrary block matrices!) ([forge_tensor_z.c](forge_tensor_z.c), ≤4 low-priority CPU threads, **0% GPU**, ~25–30M signed flips/sec):
+Extending flip-graph search from $\mathbb{F}_2$ to **characteristic-0 signed integers $\mathbb{Z}$ with coefficients strictly in $\{-1, 0, +1\}$** (zero fractions, zero `/2` scaling — exact over **every commutative ring**: $\mathbb{Z}, \mathbb{R}, \mathbb{C}$, IEEE-754 `FP32`/`FP64`, `INT64`, prime fields $\mathbb{F}_p$, and block matrices!) ([forge_tensor_z.c](forge_tensor_z.c), ≤4 low-priority CPU threads, **0% GPU**, ~25–30M signed flips/sec):
 
-- **14 Exact Characteristic-0 ($\mathbb{Z}$, $\{-1,0,+1\}$) Bilinear Algorithms Discovered From Scratch** ([tensor_z_discoveries.json](tensor_z_discoveries.json)) — **all 14 formally Z3-proven `UNSAT` in `0.295s`** ([exp_bilinear_z_proof.py](exp_bilinear_z_proof.py)):
-  - **Zorn Split-Octonion Algebra ($\mathbb{O}_s$):** Discovers **`R = 22` multiplications over pure $\{-1,0,+1\}$ integers** in `0.48s` (beating the classic `28`-mul bound by 6 and coming within 1 of the 2026 $\mathbb{Z}[\frac{1}{2}]$ `21`-mul bound **without any `/2` fractions**!), with Z3 symbolically proving composition-algebra norm multiplicativity $N(xy) = N(x)N(y)$.
-  - **Structured Symmetric & Skew-Symmetric Matrix Multiplication:** Discovers **`Sym3 × Sym3` = `15`** (vs Laderman `23`), **`Sym3 × Gen3` = `18`** (only `45` adds!), **`Skew4 × Skew4` ($\mathfrak{so}(4)$) = `22`** (vs `36`), and **`Sym4 × Sym4` = `38`** (beating Strassen `49` by 11 muls and AlphaTensor `47` by 9 muls over pure $\mathbb{Z}$!).
-  - **General $\mathbb{Z}$ Fast MatMul, Winograd CNN, & Hypercomplex Algebras:** Autonomously rediscovers **2D Winograd $F(2\times 2, 2\times 2)$ (`16 → 9`)**, **Quaternions (`16 → 8`)**, **Strassen (`8 → 7`)**, **Hopcroft–Kerr (`18 → 15`, `32 → 26`)**, **Laderman (`27 → 23`)**, **Complex $2\times 2$ (`32 → 21`)**, and **Biquaternions (`64 → 24`)**.
+- **Literature status & verification ([tensor_z_discoveries.json](tensor_z_discoveries.json), [exp_bilinear_z_proof.py](exp_bilinear_z_proof.py)):** None of the 14 schemes below is claimed as a new mathematical world record. General matmul (`<2,2,2>=7`, `<2,3,3>=15`, `<3,3,3>=23`, `<2,4,4>=26`), `Winograd F(2×2,2×2)=9`, `Quat=8`, `Poly4=9`, `CMM2=21`, and `BiQuat=24` are from-scratch $\{-1,0,+1\}$ rediscoveries of known bounds; **`Zorn Split-Octonions` reaches `R = 22` over pure $\{-1,0,+1\}$ integers** in `0.48s` (improving on classic 28-mul formulas without `/2`, while remaining 1 above the 2026 $\mathbb{Z}[\frac{1}{2}]$ rank-21 bound); and structured symmetric/skew-symmetric block schemes (`Sym3×Sym3=15`, `Sym3×Gen3=18`, `Skew4×Skew4=22`, `Sym4×Sym4=38`) are exact $\{-1,0,+1\}$ schemes found from scratch. All 14 are verified via exact arbitrary-precision bilinear tensor-coefficient identity over $\mathbb{Z}$, plus genuine symbolic Z3 `Int` `UNSAT` checks on the 4 small algebras and Zorn Split-Octonion norm multiplicativity $N(xy)=N(x)N(y)$.
 - **Real AVX2+FMA3 Double-Precision (`FP64`) Hardware Benchmarks** ([bench_bilinear_z_avx2.c](bench_bilinear_z_avx2.c), `128×128` IEEE-754 `FP64` blocks, `err = 0.0e+00` on all 7 kernels on Zen 3):
 
-| Characteristic-0 $\mathbb{Z}$ ($\{-1,0,+1\}$) Algorithm | Schoolbook $R_0$ | **Discovered $R$** | Z3 Proof (`UNSAT`) | Zen 3 AVX2+FMA3 `FP64` (`128×128` blk) |
+| Characteristic-0 $\mathbb{Z}$ ($\{-1,0,+1\}$) Scheme | Schoolbook $R_0$ | **Found $R$** | Verification | Zen 3 AVX2+FMA3 `FP64` (`128×128` blk) |
 | :--- | :---: | :---: | :---: | :---: |
-| **`Sym3 × Sym3`** *(384×384 `FP64`)* | 27 | **15** *(69 adds)* | Ring `UNSAT` (`0.010s`) | **1.62×** *(14.64M → 9.02M cyc, theo 1.80×)* |
-| **`Skew4 × Skew4`** *(512×512 `FP64`, $\mathfrak{so}(4)$)* | 36 | **22** *(76 adds)* | Ring `UNSAT` (`0.023s`) | **1.38×** *(18.61M → 13.45M cyc, theo 1.64×)* |
-| **`Sym4 × Sym4`** *(512×512 `FP64`, beats Strassen 49!)* | 64 | **38** *(177 adds)* | Ring `UNSAT` (`0.063s`) | **1.36×** *(33.47M → 24.59M cyc, theo 1.68×)* |
-| **`Sym3 × Gen3`** *(384×384 `FP64`, only 45 adds!)* | 27 | **18** *(45 adds)* | Ring `UNSAT` (`0.017s`) | **1.28×** *(14.21M → 11.11M cyc, theo 1.50×)* |
-| **`Zorn Split-Octonions`** *(128×128 `FP64`, 0 `/2`!)* | 32 | **22** *(102 adds)* | `UNSAT` + $N(xy)=N(x)N(y)$ | **1.22×** *(16.31M → 13.34M cyc, theo 1.45×)* |
-| **`MatMul <2,4,4>`** *(256×512 `FP64` general)* | 32 | **26** *(158 adds)* | Ring `UNSAT` (`0.040s`) | **1.03×** *(16.53M → 16.10M cyc, theo 1.23×)* |
-| **`MatMul <3,3,3>`** *(384×384 `FP64` general)* | 27 | **23** *(126 adds)* | Ring `UNSAT` (`0.023s`) | `0.99×` *(crossover at 128×128; exact `0.0e+00`)* |
-| **`Winograd F(2×2,2×2)` / `Quat` / `Poly4` / `<2,2,2>` / `<2,3,3>` / `CMM2` / `BiQuat`** | 8–64 | **7–24** *(exact)* | ALL 7 Ring `UNSAT` | Verified 100% exact over ALL rings $\mathbb{Z}$ |
+| **`Sym3 × Sym3`** *(384×384 `FP64`)* | 27 | **15** *(69 adds)* | Exact Ring Id ($\mathbb{Z}$) | **1.62×** *(14.64M → 9.02M cyc, theo 1.80×)* |
+| **`Skew4 × Skew4`** *(512×512 `FP64`, $\mathfrak{so}(4)$)* | 36 | **22** *(76 adds)* | Exact Ring Id ($\mathbb{Z}$) | **1.38×** *(18.61M → 13.45M cyc, theo 1.64×)* |
+| **`Sym4 × Sym4`** *(512×512 `FP64`)* | 64 | **38** *(177 adds)* | Exact Ring Id ($\mathbb{Z}$) | **1.36×** *(33.47M → 24.59M cyc, theo 1.68×)* |
+| **`Sym3 × Gen3`** *(384×384 `FP64`, 45 adds)* | 27 | **18** *(45 adds)* | Exact Ring Id ($\mathbb{Z}$) | **1.28×** *(14.21M → 11.11M cyc, theo 1.50×)* |
+| **`Zorn Split-Octonions`** *(128×128 `FP64`, 0 `/2`)* | 32 | **22** *(102 adds)* | Exact Ring + Z3 $N(xy)$ `UNSAT` | **1.22×** *(16.31M → 13.34M cyc, theo 1.45×)* |
+| **`MatMul <2,4,4>`** *(256×512 `FP64` general)* | 32 | **26** *(158 adds)* | Exact Ring Id ($\mathbb{Z}$) | **1.03×** *(16.53M → 16.10M cyc, theo 1.23×)* |
+| **`MatMul <3,3,3>`** *(384×384 `FP64` general)* | 27 | **23** *(126 adds)* | Exact Ring Id ($\mathbb{Z}$) | `0.99×` *(crossover at 128×128; exact `0.0e+00`)* |
+| **`Winograd F(2×2,2×2)` / `Quat` / `Poly4` / `<2,2,2>`** | 8–16 | **7–9** *(exact)* | Exact Ring + Sym Z3 `UNSAT` | Rediscovered from scratch over $\mathbb{Z}$ |
+| **`<2,3,3>` / `CMM2` / `BiQuat`** | 18–64 | **15–24** *(exact)* | Exact Ring Id ($\mathbb{Z}$) | Rediscovered from scratch over $\mathbb{Z}$ |
 
 ---
 
@@ -378,12 +383,12 @@ gcc -O3 -march=native -mfma bench_poly1305_sw_ifma.c -o bench_poly1305_sw_ifma &
 python exp_sw_ifma52_secp256k1_bn254_proof.py
 gcc -O3 -march=native -mfma bench_sw_ifma52_secp256k1_bn254.c -o bench_sw_ifma52_secp256k1_bn254 && ./bench_sw_ifma52_secp256k1_bn254
 
-# 20. Run Frontier B Autonomous Bilinear Tensor-Rank Discovery, Z3 Proofs (9 schemes), & AVX2 Mat512 Benchmarks:
+# 20. Run Frontier B GF(2) Bilinear Flip-Graph Search, Exact/Z3 Verification (9 schemes), & AVX2 Mat512 Benchmarks:
 gcc -O3 -march=native forge_tensor.c -o forge_tensor -lpthread && ./forge_tensor mm334 29 5
 python exp_bilinear_tensor_proof.py
 gcc -O3 -march=native bench_bilinear_tensor_avx2.c -o bench_bilinear_tensor_avx2 && ./bench_bilinear_tensor_avx2
 
-# 21. Run Frontier C Characteristic-0 Z ({-1,0,+1}) Discovery, Z3 Proofs (14 schemes), & AVX2+FMA3 FP64 Benchmarks:
+# 21. Run Frontier C Characteristic-0 Z ({-1,0,+1}) Bilinear Search, Exact/Z3 Verification (14 schemes), & AVX2+FMA3 FP64 Benchmarks:
 gcc -O3 -march=native forge_tensor_z.c -o forge_tensor_z -lpthread && ./forge_tensor_z zorn_oct 22 5 1 1
 python exp_bilinear_z_proof.py
 gcc -O3 -march=native -mfma bench_bilinear_z_avx2.c -o bench_bilinear_z_avx2 -lm && ./bench_bilinear_z_avx2
@@ -410,8 +415,8 @@ gcc -O3 -march=native -mfma bench_bilinear_z_avx2.c -o bench_bilinear_z_avx2 -lm
 * `exp_mersenne61_forge_proof.py` / `bench_mersenne61_avx2.c` — Z3 formal proofs (`UNSAT`, `0.420s`) and Zen 3 benchmarks for `forge_avx2` Zero-Constant 64-bit unsigned comparison & carry-out theorems plus 3-`vpmuludq` Karatsuba `Mersenne-61` (`4.32×` Carter-Wegman PolyHash at `0.295 cpb`, `2.99×` squaring, `2.75×` 122-bit $\mathbb{F}_{p^2}$ mul).
 * `exp_poly1305_sw_ifma_proof.py` / `bench_poly1305_sw_ifma.c` — Z3 formal proofs (`UNSAT`, `0.019s`, including inductive infinite-message closure) and RFC 8439 benchmarks for 3-limb Parallel-FMA `SW_MADD44` `Poly1305` (9 vs 25 limb muls, `0.516 cpb`, `3.21×` vs `uint128` and `1.18×–1.23×` faster than OpenSSL-style 5-limb 25-`vpmuludq` AVX2!).
 * `exp_sw_ifma52_secp256k1_bn254_proof.py` / `bench_sw_ifma52_secp256k1_bn254.c` — Z3 formal proofs (`UNSAT`, `0.082s`) of full 52×52→104-bit Software AVX-512 IFMA (`SW_MADD52`) including the closed-interval `2^53` boundary theorem, applied to 4-wide `secp256k1` (`1.60×` sq, `1.43×` mul vs `uint128`, verified on SEC 2 $G$) and 4-wide 254-bit `BN254` Montgomery CIOS (`1.05×` vs `uint128`, zero AVX-512 IFMA!).
-* `forge_tensor.c` / `tensor_discoveries.json` / `exp_bilinear_tensor_proof.py` / `bench_bilinear_tensor_avx2.c` — Frontier B native desktop Kauers–Moosbauer flip-graph + plus-transition + beam bilinear tensor-rank discoverer over $\mathbb{F}_2$ (4 low-prio CPU threads, 0% GPU), discovering 9 optimal/AlphaTensor algorithms (`<2,2,2>=7`, `<2,3,3>=15`, `<3,3,3>=23`, `<2,4,4>=26`, `<3,3,4>=29`, `<3,4,4>=40`, `GF(2^4)=9`, `GF(2^5)=13`, `GF(2^6)=15`), formally Z3-proven `UNSAT` in `2.57s`, and verified bit-exact at `1.08×–1.19×` real AVX2 `Mat512` speedups on Zen 3.
-* `forge_tensor_z.c` / `tensor_z_discoveries.json` / `exp_bilinear_z_proof.py` / `bench_bilinear_z_avx2.c` — Frontier C native characteristic-0 signed-integer ($\mathbb{Z}$, pure $\{-1,0,+1\}$) bilinear tensor-rank discoverer (4 low-prio CPU threads, 0% GPU), autonomously discovering 14 ring-universal algorithms including Zorn Split-Octonions (`32 → 22` with zero `/2` fractions + Z3 proof of $N(xy)=N(x)N(y)$), `Sym3×Sym3` (`27 → 15`, `1.62×` FP64), `Skew4×Skew4` (`36 → 22`, `1.38×` FP64), `Sym4×Sym4` (`64 → 38`, `1.36×` FP64), `Sym3×Gen3` (`27 → 18`, `1.28×` FP64), Winograd $F(2\times 2, 2\times 2)$ (`16 → 9`), and general $\mathbb{Z}$ matmul (`<2,2,2>=7`, `<2,3,3>=15`, `<3,3,3>=23`, `<2,4,4>=26`), all Z3-proven `UNSAT` in `0.295s`.
+* `forge_tensor.c` / `tensor_discoveries.json` / `exp_bilinear_tensor_proof.py` / `bench_bilinear_tensor_avx2.c` — Frontier B native desktop Kauers–Moosbauer flip-graph + plus-transition + beam engine over $\mathbb{F}_2$ (4 low-prio CPU threads, 0% GPU), rediscovering 9 known low-rank/optimal schemes from scratch (`<2,2,2>=7`, `<2,3,3>=15`, `<3,3,3>=23`, `<2,4,4>=26`, `<3,3,4>=29`, `<3,4,4>=40` vs Smirnov `38`, `GF(2^4)=9`, `GF(2^5)=13`, `GF(2^6)=15`), verified exact via bilinear tensor-coefficient identity + symbolic Z3 `BitVec` `UNSAT` ($d_a+d_b \le 20$), and benchmarked bit-exact at `1.08×–1.19×` on AVX2 `Mat512`.
+* `forge_tensor_z.c` / `tensor_z_discoveries.json` / `exp_bilinear_z_proof.py` / `bench_bilinear_z_avx2.c` — Frontier C native characteristic-0 signed-integer ($\mathbb{Z}$, pure $\{-1,0,+1\}$) bilinear search engine (4 low-prio CPU threads, 0% GPU), producing 14 ring-universal schemes from scratch (Zorn Split-Octonions `32 → 22` without `/2` + symbolic Z3 proof of $N(xy)=N(x)N(y)$, `Sym3×Sym3` `15`, `Skew4×Skew4` `22`, `Sym4×Sym4` `38`, `Sym3×Gen3` `18`, Winograd $F(2\times 2, 2\times 2)$ `9`, and general $\mathbb{Z}$ matmul `<2,2,2>=7`..`<2,4,4>=26`), verified via exact $\mathbb{Z}$ bilinear identity + symbolic Z3 `Int` `UNSAT` and benchmarked at `1.03×–1.62×` on AVX2+FMA3 `128×128` `FP64` blocks.
 * `forge.c` / `verify.py` / `hillclimb.py` — Scalar x86-64/BMI2/`PCLMULQDQ` CEGIS superoptimizer with native `VirtualAlloc` JIT emitter and `RDTSCP` benchmarker.
 * `forge_avx2.c` / `verify_avx2_search.py` — Native 256-bit AVX2 SIMD CEGIS superoptimizer (evaluates 4×64b or 8×32b witnesses per hardware instruction).
 * `bench_ntt_e2e.c`, `bench_plonky3_nc.c`, `bench_avx2_ultimate.c`, `bench_inline.c`, `bench_avx2.c`, `bench_bitnet_gemv_v2.c` — Reproducible hardware verification and benchmark suites.

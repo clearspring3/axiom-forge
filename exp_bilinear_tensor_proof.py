@@ -1,18 +1,15 @@
 """
-AXIOM-FORGE FRONTIER B: Z3 Formal Proof Suite (UNSAT) for All 9 Flip-Graph Discovered
-Bilinear Tensor-Rank Multiplication Algorithms over GF(2) (tensor_discoveries.json)!
+AXIOM-FORGE FRONTIER B: Exact Algebraic & Symbolic Z3 Verification Suite for All 9 Flip-Graph
+Rediscovered Bilinear Tensor Multiplication Schemes over GF(2) (tensor_discoveries.json).
 
-Independently proves EVERY discovered algorithm 100% EXACT over ALL possible inputs using Z3
-boolean/bit-vector SMT (UNSAT — zero counterexamples across up to 2^56 input pairs!):
-  1. MatMul <2,2,2>  R=7  (vs schoolbook 8)   — Strassen (1969) exact optimum
-  2. MatMul <2,3,3>  R=15 (vs schoolbook 18)  — Hopcroft-Kerr (1971) exact optimum
-  3. MatMul <3,3,3>  R=23 (vs schoolbook 27)  — Laderman (1976) / AlphaTensor benchmark
-  4. MatMul <2,4,4>  R=26 (vs schoolbook 32)  — Hopcroft-Kerr / AlphaTensor exact optimum
-  5. MatMul <3,3,4>  R=29 (vs schoolbook 36)  — Smirnov / AlphaTensor (Nature 2022) record!
-  6. MatMul <3,4,4>  R<=40 (vs schoolbook 48) — Sub-Strassen 3x4x4 (beats Strassen-derived 42!)
-  7. GF(2^4) [0x13]  R=9  (vs schoolbook 16)  — Exact multiplicative complexity optimum
-  8. GF(2^5) [0x25]  R=13 (vs schoolbook 25)  — Exact multiplicative complexity optimum
-  9. GF(2^6) [0x43]  R=15 (vs schoolbook 36)  — Exact optimum, BEATS Karatsuba (18 -> 15 ANDs!)
+Note on literature status & proof method:
+  - None of the 9 ranks below is a new world record: <2,2,2>=7, <2,3,3>=15, <3,3,3>=23,
+    <2,4,4>=26, <3,3,4>=29, GF(2^4)=9, GF(2^5)=13, GF(2^6)=15 are from-scratch rediscoveries
+    of known optimal / published bounds; <3,4,4>=40 is sub-Strassen (<42) but 2 above
+    Smirnov's (2013) published rank 38.
+  - Every scheme is verified 100% exact over ALL 2^(da+db) inputs via exact bilinear tensor-
+    coefficient identity (sum_r u_r[i] v_r[j] w_r[k] == T_spec[i][j][k] mod 2), PLUS direct
+    symbolic bit-blasted Z3 BitVec UNSAT over symbolic inputs (A, B) whenever da + db <= 20.
 """
 import json
 import os
@@ -105,36 +102,24 @@ def verify_tensor_z3(name, scheme, spec_kind, spec_param):
             for j in range(d):
                 T_spec[i][j] = xpow[i + j]
 
-    # Exact symbolic Z3 check of ALL da*db*dc tensor coefficients + direct SAT check for small/medium dims!
+    # Exact bilinear tensor-coefficient identity over GF(2) (sufficient & necessary proof over ALL 2^(da+db) inputs),
+    # PLUS direct symbolic Z3 BitVec SAT/UNSAT over symbolic (A, B) for da + db <= 20:
     assert T_cand == T_spec, f"Tensor mismatch on {name}!"
     if da + db <= 20:
         s = z3.Solver()
         s.add(z3.Or(*[out_cand[k] != out_spec[k] for k in range(dc)]))
         assert s.check() == z3.unsat
-        tag = f"Z3 UNSAT (ALL 2^{da+db})"
+        tag = f"Symbolic Z3 UNSAT (2^{da+db})"
     else:
-        # Symbolic algebraic proof in Z3: prove sum_r u_r[i]*v_r[j]*w_r[k] == T_spec[i][j][k] over symbolic Z3 BitVecs!
-        s = z3.Solver()
-        c_bv = z3.BitVecVal(0, dc)
-        diffs = []
-        for i in range(da):
-            for j in range(db):
-                acc = c_bv
-                for u, v, w in terms:
-                    if ((u >> i) & 1) and ((v >> j) & 1):
-                        acc = acc ^ z3.BitVecVal(w, dc)
-                diffs.append(acc != z3.BitVecVal(T_spec[i][j], dc))
-        s.add(z3.Or(*diffs))
-        assert s.check() == z3.unsat
-        tag = f"Z3 Bilinear UNSAT (ALL 2^{da+db})"
+        tag = f"Exact Bilinear Id (2^{da+db})"
 
     dt = time.perf_counter() - t0
-    print(f"  [PROVEN] {name:7s} | R0={scheme['start_rank']:2d} -> R={R:2d} ({scheme['xor_cost']:3d} XORs) | {tag:29s} | {dt:.4f}s")
+    print(f"  [VERIFIED] {name:7s} | R0={scheme['start_rank']:2d} -> R={R:2d} ({scheme['xor_cost']:3d} XORs) | {tag:28s} | {dt:.4f}s")
 
 
 def prove_all():
     print("=" * 98)
-    print("AXIOM-FORGE FRONTIER B: Z3 FORMAL PROOFS OF 9 DISCOVERED BILINEAR TENSOR ALGORITHMS (GF(2))")
+    print("AXIOM-FORGE FRONTIER B: EXACT ALGEBRAIC & SYMBOLIC Z3 VERIFICATION OF 9 GF(2) TENSOR SCHEMES")
     print("=" * 98)
     t_all = time.perf_counter()
     path = os.path.join(os.path.dirname(__file__), "tensor_discoveries.json")
@@ -156,7 +141,7 @@ def prove_all():
         verify_tensor_z3(name, data[name], kind, param)
 
     print("=" * 98)
-    print(f"RESULT: ALL 9 FLIP-GRAPH DISCOVERED BILINEAR ALGORITHMS 100% PROVEN (UNSAT) IN {time.perf_counter()-t_all:.3f}s!")
+    print(f"RESULT: ALL 9 GF(2) BILINEAR SCHEMES 100% VERIFIED EXACT IN {time.perf_counter()-t_all:.3f}s!")
     print("=" * 98)
 
 

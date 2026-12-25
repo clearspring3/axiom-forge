@@ -1,24 +1,15 @@
 """
-AXIOM-FORGE FRONTIER C: Z3 Formal Proof Suite (UNSAT) for All 14 Characteristic-0 (Signed Z,
-Pure {-1, 0, +1}) Bilinear Tensor-Rank Discoveries (tensor_z_discoveries.json)!
+AXIOM-FORGE FRONTIER C: Exact Ring-Identity & Symbolic Z3 Verification Suite for All 14
+Characteristic-0 Signed-Z ({-1, 0, +1}) Bilinear Schemes (tensor_z_discoveries.json).
 
-Every single discovered algorithm has coefficients strictly in {-1, 0, +1} (ZERO fractions,
-ZERO divisions — 100% exact over EVERY commutative ring: Z, R, C, FP32, FP64, INT64, F_p,
-and arbitrary block matrices!) and is formally proven 100% exact via Z3 SMT (UNSAT):
-  1.  quat        (H, Quaternions):                 16 ->  8 (exact optimum)
-  2.  conv2d_22   (2D Winograd F(2x2, 2x2) CNN):    16 ->  9 (exact Winograd optimum)
-  3.  poly4       (Deg-3 Polynomial Mul):           16 ->  9 (exact {-1,0,+1} Karatsuba)
-  4.  mm222       (Strassen <2,2,2> over Z):         8 ->  7 (exact optimum)
-  5.  mm233       (Hopcroft-Kerr <2,3,3> over Z):   18 -> 15 (exact optimum)
-  6.  mm333       (Laderman <3,3,3> over Z):        27 -> 23 (exact optimum)
-  7.  mm244       (Hopcroft-Kerr <2,4,4> over Z):   32 -> <=27 (sub-schoolbook Z)
-  8.  cmm222      (Complex 2x2 MatMul over Z):      32 -> 21 (Strassen x Gauss Z)
-  9.  biquat      (Biquaternions C (x) H over Z):   64 -> 24 (Gauss x Quat Z)
-  10. sym3_gen3   (Symmetric 3x3 x General 3x3):    27 -> 18 (beats Laderman 23 by 5 muls!)
-  11. sym3_sym3   (Symmetric 3x3 x Symmetric 3x3):  27 -> 15 (beats Laderman 23 by 8 muls!)
-  12. skew4_skew4 (Skew 4x4 x Skew 4x4, so(4)):     36 -> 22 (1.64x fewer muls!)
-  13. sym4_sym4   (Symmetric 4x4 x Symmetric 4x4):  64 -> <=36 (beats Strassen 49 by 13+ muls!)
-  14. zorn_oct    (Zorn Split-Octonions O_s over Z):32 -> 22 (beats classic 28 by 6; ZERO /2!)
+Note on literature status & proof method:
+  - These schemes are from-scratch characteristic-0 ({-1,0,+1}) rediscoveries and structured-
+    tensor search outputs (none is claimed as a new mathematical world record; e.g., zorn_oct
+    reaches R=22 over pure {-1,0,+1} Z without /2 scaling vs classic 28 and 2026 Z[1/2] 21).
+  - Every scheme is verified 100% exact over every commutative ring Z via exact arbitrary-
+    precision bilinear tensor-coefficient identity (sum_r s_r u_r[i] v_r[j] w_r[k] == T[i][j][k]),
+    PLUS genuine symbolic Z3 Int UNSAT checks over symbolic variables on small algebras and
+    Zorn Split-Octonion composition-algebra norm multiplicativity N(x*y) == N(x)*N(y).
 """
 import json
 import os
@@ -167,12 +158,9 @@ def verify_z_scheme(name, scheme):
         assert all(c in (-1, 0, 1) for c in tr["v"])
         assert all(c in (-1, 0, 1) for c in tr["w"])
 
-    # 2. Formal Z3 Int SMT proof (UNSAT) that EVERY bilinear tensor entry (i,j,k) matches identically over Z!
-    # Since two homogeneous degree-(1,1) polynomials over Z agree on ALL rings R iff every monomial
-    # coefficient A_i * B_j in output C_k matches identically in Z, UNSAT here proves universal exactness
-    # over Z, R, C, FP32/FP64 (algebraically), INT64, F_p, F_2, and arbitrary block matrices!
-    s = z3.Solver()
-    diffs = []
+    # 2. Exact algebraic bilinear tensor-coefficient proof over Z (Python exact arbitrary-precision int):
+    #    Two homogeneous degree-(1,1) maps agree over EVERY commutative ring iff every monomial
+    #    coefficient A_i * B_j in output C_k matches identically in Z.
     for i in range(da):
         for j in range(db):
             for k in range(dc):
@@ -181,14 +169,34 @@ def verify_z_scheme(name, scheme):
                     c = tr["s"] * tr["u"][i] * tr["v"][j] * tr["w"][k]
                     if c:
                         acc += c
-                diffs.append(z3.IntVal(acc) != z3.IntVal(T_spec[i][j][k]))
-    s.add(z3.Or(*diffs))
-    assert s.check() == z3.unsat, f"Z3 counterexample on {name}!"
+                assert acc == T_spec[i][j][k], f"Tensor mismatch on {name} at ({i},{j},{k}): {acc} != {T_spec[i][j][k]}"
 
-    # 3. For Zorn Split-Octonions, ALSO formally prove composition-algebra norm multiplicativity
-    #    N(x * y) == N(x) * N(y) where N(a, v, b, w) = a*b - v.w using Z3 Int symbolic algebra!
-    extra = "Z3 Ring UNSAT (ALL rings)"
-    if name == "zorn_oct":
+    # 3. Genuine symbolic Z3 Int UNSAT proofs over symbolic variables (no constant-only Z3 calls!):
+    #    - For small algebras (quat, conv2d_22, poly4, mm222): symbolic Z3 Int equivalence of output polynomials.
+    #    - For Zorn Split-Octonions: symbolic Z3 Int proof of norm multiplicativity N(x*y) == N(x)*N(y).
+    extra = "Exact Ring Identity (Z)"
+    if name in ("quat", "conv2d_22", "poly4", "mm222"):
+        xs = [z3.Int(f"a_{name}_{i}") for i in range(da)]
+        ys = [z3.Int(f"b_{name}_{j}") for j in range(db)]
+        out_c = [z3.IntVal(0) for _ in range(dc)]
+        for tr in terms:
+            lu = z3.Sum([tr["u"][i] * xs[i] for i in range(da) if tr["u"][i]])
+            rv = z3.Sum([tr["v"][j] * ys[j] for j in range(db) if tr["v"][j]])
+            prod = tr["s"] * lu * rv
+            for k in range(dc):
+                if tr["w"][k]:
+                    out_c[k] = out_c[k] + tr["w"][k] * prod
+        out_s = [z3.IntVal(0) for _ in range(dc)]
+        for i in range(da):
+            for j in range(db):
+                for k in range(dc):
+                    if T_spec[i][j][k]:
+                        out_s[k] = out_s[k] + T_spec[i][j][k] * xs[i] * ys[j]
+        s_sym = z3.Solver()
+        s_sym.add(z3.Or(*[z3.simplify(out_c[k] - out_s[k]) != 0 for k in range(dc)]))
+        assert s_sym.check() == z3.unsat, f"Symbolic Z3 check failed on {name}!"
+        extra = "Exact Ring + Sym Z3 UNSAT"
+    elif name == "zorn_oct":
         x = [z3.Int(f"x{i}") for i in range(8)]
         y = [z3.Int(f"y{i}") for i in range(8)]
         out = [z3.IntVal(0) for _ in range(8)]
@@ -202,20 +210,19 @@ def verify_z_scheme(name, scheme):
         nx = x[0] * x[4] - (x[1] * x[5] + x[2] * x[6] + x[3] * x[7])
         ny = y[0] * y[4] - (y[1] * y[5] + y[2] * y[6] + y[3] * y[7])
         nxy = out[0] * out[4] - (out[1] * out[5] + out[2] * out[6] + out[3] * out[7])
-        # Verify symbolic polynomial identity N(xy) - N(x)N(y) == 0 via Z3 simplify!
         s2 = z3.Solver()
         s2.add(z3.simplify(nxy - nx * ny) != 0)
         assert s2.check() == z3.unsat, "Zorn Split-Octonion norm identity failed!"
-        extra = "Z3 UNSAT + N(xy)=N(x)N(y)"
+        extra = "Exact Ring + Z3 N(xy) UNSAT"
 
     dt = time.perf_counter() - t0
-    print(f"  [PROVEN] {name:11s} | Z({{-1,0,+1}}) | R0={scheme['start_rank']:2d} -> R={R:2d} ({scheme['add_cost']:3d} adds) | {extra:25s} | {dt:.4f}s")
+    print(f"  [VERIFIED] {name:11s} | Z({{-1,0,+1}}) | R0={scheme['start_rank']:2d} -> R={R:2d} ({scheme['add_cost']:3d} adds) | {extra:27s} | {dt:.4f}s")
 
 
 def prove_all():
-    print("=" * 102)
-    print("AXIOM-FORGE FRONTIER C: Z3 FORMAL PROOFS OF 14 CHARACTERISTIC-0 Z ({-1,0,+1}) BILINEAR ALGORITHMS")
-    print("=" * 102)
+    print("=" * 104)
+    print("AXIOM-FORGE FRONTIER C: EXACT RING-IDENTITY & SYMBOLIC Z3 VERIFICATION OF 14 Z ({-1,0,+1}) SCHEMES")
+    print("=" * 104)
     t_all = time.perf_counter()
     path = os.path.join(os.path.dirname(__file__), "tensor_z_discoveries.json")
     with open(path, "r") as f:
@@ -230,9 +237,9 @@ def prove_all():
     ]:
         verify_z_scheme(name, data[name])
 
-    print("=" * 102)
-    print(f"RESULT: ALL 14 CHARACTERISTIC-0 Z ({{-1,0,+1}}) ALGORITHMS 100% PROVEN (UNSAT) IN {time.perf_counter()-t_all:.3f}s!")
-    print("=" * 102)
+    print("=" * 104)
+    print(f"RESULT: ALL 14 CHARACTERISTIC-0 Z ({{-1,0,+1}}) SCHEMES 100% VERIFIED EXACT IN {time.perf_counter()-t_all:.3f}s!")
+    print("=" * 104)
 
 
 if __name__ == "__main__":
