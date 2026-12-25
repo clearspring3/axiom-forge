@@ -10,7 +10,7 @@ Everything runs comfortably on a normal desktop CPU (default: 4 low-priority thr
 
 ## Headline Formally Proven Discoveries (AMD Ryzen 7 5800X, Zen 3, GCC 14.2.0 `-O3 -march=native`)
 
-All 35+ theorems are independently re-verified from scratch in ~30 seconds via `python prove_all_records.py`.
+All 45+ theorems are independently re-verified from scratch in ~35 seconds via `python prove_all_records.py`.
 
 ### 1. Goldilocks ZK-STARK Field ($p = 2^{64} - 2^{32} + 1$, Plonky2 / Plonky3)
 
@@ -106,6 +106,26 @@ Unsigned byte saturation at `0xFF` (`vpaddusb` with `0x70`) sets bit 7 of the in
 
 > **Why this is profound:** Even when an entire 256-byte lookup table is **100% resident in L1 cache**, scalar/gather memory loads top out at 2 bytes/cycle (`~16–40 cycles` per 32 elements). By compressing the nonlinear region into chained `0x70` in-register `vpshufb` windows, AVX2 evaluates **16+ exact `0-ULP` FP8 transcendentals per clock cycle** with zero FP instructions, zero memory tables, and 100% constant-time execution.
 
+### 7. Zero-FP Universal AI Format Bridge (`FP8 E4M3`, `FP8 E5M2`, Blackwell `MXFP4 E2M1` $\leftrightarrow$ `bfloat16`) & Native 32-Wide FP8 Multiply/Divide (Zero FP, Zero Memory LUT!)
+
+Frontier LLM weights and activations (DeepSeek-V3/R1, Llama-4, Blackwell NVFP4 / OCP MXFP4) live in `FP8 E4M3`, `FP8 E5M2`, and 4-bit `MXFP4 (E2M1)`, yet AVX2 CPUs have **zero hardware instructions** for FP8/MXFP4 conversion or arithmetic. `exp_fp8_mxfp4_bridge_proof.py` and `bench_fp8_mxfp4_bridge.c` introduce two general algebraic theorems:
+
+1. **Unified `vpshufb` Power-of-2 Subnormal RNE Conversion (`M1–M6`):** Normal `bfloat16 -> {E4M3, E5M2, E2M1}` uses a single shifted integer RNE add, while ALL subnormals collapse to $q = (128 + m) \cdot 2^{e - e_{\min}}$ via ONE `0x70`-windowed `vpshufb` + `vpmullw` — achieving **100.00% `0-ULP` IEEE-754 RNE across ALL 65,536 `bfloat16` inputs** (including every subnormal tie-to-even boundary) with zero FP ops and zero memory tables.
+2. **8-Bit Non-Overflow `vpsubusb`/`vpminub` Native FP8 Mul & Div (`M0, M7–M10`):** Z3 (`UNSAT`, `0.061s`) proves that `(a & emask) + (b & emask) + delta <= 254` (`E4M3`) and `<= 246` (`E5M2`) **never overflows `uint8_t`**, so 32-wide native `FP8 × FP8` and `FP8 / FP8` execute entirely in 8-bit integer registers — **1 `vpshufb` for `E5M2`** and **4× `0x70`-windows for `E4M3`** — beating hardware AVX2 FP32 `vmulps`/`vdivps` by **9.0×–18.7×** (even when the FP32 baseline uses AXIOM's own 4×-faster dequant/quant!):
+
+| Kernel | AXIOM-FORGE Pure-Int Discovery (0 FP, 0 Mem!) | Strongest Baseline | **AXIOM 0-FP / 0-MEM** | Speedup | Exhaustive Proof (`0-ULP`) |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| **`fp8_e5m2_div(a, b)`** | **1 `vpshufb`**, 8-bit `vpsubusb`/`vpminub` (0 FP!) | AVX2 FP32 `vdivps` (4×8-wide) | **4.18 cyc/32** *(0.131/div)* | **18.71×** | ALL 54,840 norm/ovf/0 pairs |
+| **`fp8_e5m2_mul(a, b)`** | **1 `vpshufb`**, 8-bit `vpsubusb`/`vpminub` (0 FP!) | AVX2 FP32 `vmulps` (4×8-wide) | **4.04 cyc/32** *(0.126/mul)* | **17.18×** | ALL 55,176 norm/ovf/0 pairs |
+| **`mxfp4_e2m1_to_bf16`** | 64 weights/pass, 2× `vpshufb` (Blackwell NVFP4!) | Hot L1-cache 32B LUT | **2.50 cyc/32** *(0.078/wt)* | **15.82×** | ALL 16 `E2M1` (0 errs) |
+| **`fp8_e4m3_div(a, b)`** | 4× `0x70`-win, 8-bit `vpsubusb`/`vpminub` (0 FP!) | AVX2 FP32 `vdivps` (4×8-wide) | **7.76 cyc/32** *(0.243/div)* | **9.61×** | ALL 49,668 norm/ovf/0 pairs |
+| **`fp8_e4m3_mul(a, b)`** | 4× `0x70`-win, 8-bit `vpsubusb`/`vpminub` (0 FP!) | AVX2 FP32 `vmulps` (4×8-wide) | **7.74 cyc/32** *(0.242/mul)* | **9.01×** | ALL 52,548 norm/ovf/0 pairs |
+| **`bf16_to_fp8_e4m3`** | Power-of-2 subnormal RNE (0 FP, 0 mem!) | 32KB L1 LUT | **15.38 cyc/32** *(0.481/el)* | **4.38×** | ALL 65,536 `bf16` (0 errs!) |
+| **`fp8_e4m3_to_bf16`** | `(ax<<4)+0x3C00` + `vpshufb` subnormals | Hot L1-cache 512B LUT | **8.62 cyc/32** *(0.269/el)* | **4.22×** | ALL 256 `E4M3` (0 errs!) |
+| **`bf16_to_fp8_e5m2`** | Power-of-2 subnormal RNE (0 FP, 0 mem!) | 32KB L1 LUT | **16.13 cyc/32** *(0.504/el)* | **4.17×** | ALL 65,536 `bf16` (0 errs!) |
+| **`fp8_e5m2_to_bf16`** | `(ax<<5)+0x3800` + `vpshufb` subnormals | Hot L1-cache 512B LUT | **8.86 cyc/32** *(0.277/el)* | **4.10×** | ALL 256 `E5M2` (0 errs!) |
+| **`bf16_to_mxfp4_e2m1`** | Power-of-2 RNE + 1-op `vpmaddubsw` nibble pack | 32KB L1 LUT | **19.94 cyc/32** *(0.623/el)* | **3.38×** | ALL 65,536 `bf16` (0 errs!) |
+
 ---
 
 ## Quick Start (Build, Prove, and Benchmark in ~45 Seconds)
@@ -146,6 +166,10 @@ gcc -O3 -march=native -mfma bench_bf16_log_pow_activations.c -o bench_bf16_log_p
 # 9. Prove & benchmark the 0x70 Saturating-Window Theorem & 32-Wide 0-ULP OCP FP8 (E4M3) Engine:
 python exp_fp8_e4m3_proof.py
 gcc -O3 -march=native bench_fp8_e4m3.c -o bench_fp8_e4m3 -lm && ./bench_fp8_e4m3
+
+# 10. Prove & benchmark the Zero-FP FP8/MXFP4 <-> bfloat16 Bridge & Native 32-Wide FP8 Mul/Div Engine:
+python exp_fp8_mxfp4_bridge_proof.py
+gcc -O3 -march=native -mfma bench_fp8_mxfp4_bridge.c -o bench_fp8_mxfp4_bridge -lm && ./bench_fp8_mxfp4_bridge
 ```
 
 ---
@@ -159,6 +183,7 @@ gcc -O3 -march=native bench_fp8_e4m3.c -o bench_fp8_e4m3 -lm && ./bench_fp8_e4m3
 * `exp_bf16_transcendentals_proof.py` / `bench_bf16_transcendentals.c` — Exhaustive 65,536-input bit-level proofs and benchmarks for 16-wide Zero-FP pure-integer AVX2 `bfloat16` `sqrt` (0-ULP), `rcp` (0-ULP), `rsqrt`, `exp`, and `exp2`.
 * `exp_bf16_log_pow_proof.py` / `bench_bf16_log_pow_activations.c` — Exhaustive 65,536-input proofs and benchmarks for 16-wide Zero-FP `bfloat16` `log2_q88` (0-LSB), general `pow(x, α)` / `cbrt` (`3.46×`), Log-Domain `sigmoid` (`1.50×`), and Log-Domain `SiLU` (`1.14×`).
 * `exp_fp8_e4m3_proof.py` / `bench_fp8_e4m3.c` — Z3 formal proof (`UNSAT` over all $2^{16}$ `(u,a)`) of the `0x70` Saturating-Window `vpshufb` Theorem and exhaustive `0-ULP` proofs & benchmarks for 8 32-wide Zero-FP / Zero-Memory OCP FP8 (`E4M3`) kernels (`sqrt`, `rsqrt`, `rcp`, `tanh`, `sigmoid`, `gelu`, `exp`, `silu`, `3.5×–21.9×` vs hot L1-cache LUT).
+* `exp_fp8_mxfp4_bridge_proof.py` / `bench_fp8_mxfp4_bridge.c` — Z3 formal proof (`UNSAT`) of 8-bit `uint8_t` non-overflow `vpsubusb`/`vpminub` FP8 arithmetic and exhaustive `0-ULP` proofs & benchmarks for Zero-FP `FP8 E4M3 / FP8 E5M2 / MXFP4 E2M1 <-> bfloat16` (`3.4×–15.8×` vs LUT) and native 32-wide `FP8` mul & div (`9.0×–18.7×` vs AVX2 FP32 `vmulps`/`vdivps`).
 * `forge.c` / `verify.py` / `hillclimb.py` — Scalar x86-64/BMI2/`PCLMULQDQ` CEGIS superoptimizer with native `VirtualAlloc` JIT emitter and `RDTSCP` benchmarker.
 * `forge_avx2.c` / `verify_avx2_search.py` — Native 256-bit AVX2 SIMD CEGIS superoptimizer (evaluates 4×64b or 8×32b witnesses per hardware instruction).
 * `bench_ntt_e2e.c`, `bench_plonky3_nc.c`, `bench_avx2_ultimate.c`, `bench_inline.c`, `bench_avx2.c`, `bench_bitnet_gemv_v2.c` — Reproducible hardware verification and benchmark suites.

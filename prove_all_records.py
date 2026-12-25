@@ -206,6 +206,10 @@ def main():
     import exp_fp8_e4m3_proof
     exp_fp8_e4m3_proof.prove_all_fp8_e4m3()
 
+    # 13. Zero-FP FP8/MXFP4 <-> bfloat16 Bridge & Native 32-Wide FP8 Mul/Div Suite (Z3 UNSAT + ALL 65,536)
+    import exp_fp8_mxfp4_bridge_proof
+    exp_fp8_mxfp4_bridge_proof.prove_all_fp8_mxfp4_bridge()
+
 
 if __name__ == "__main__":
     main()
