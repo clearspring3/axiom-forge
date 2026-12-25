@@ -350,16 +350,14 @@ static int zplus(SedScheme *s, uint64_t *rng, int max_c) {
     return 0;
 }
 
-/* Load sedenion_pm1 from parity_cd_records.json */
+/* Load terms from sedenion_record.json (or any JSON with a "terms" array of 16D terms) */
 static int load_seed_json(const char *path, SedScheme *s) {
     FILE *f = fopen(path, "r");
     if (!f) return 0;
     fseek(f, 0, SEEK_END); long sz = ftell(f); rewind(f);
     char *buf = (char *)malloc((size_t)sz + 1);
     fread(buf, 1, (size_t)sz, f); buf[sz] = 0; fclose(f);
-    char *p = strstr(buf, "\"sedenion_pm1\"");
-    if (!p) { free(buf); return 0; }
-    p = strstr(p, "\"terms\"");
+    char *p = strstr(buf, "\"terms\"");
     if (!p) { free(buf); return 0; }
     p = strchr(p, '['); if (!p) { free(buf); return 0; }
     p++;
@@ -467,8 +465,9 @@ int main(int argc, char **argv) {
         for (int j = 0; j < 16; j++) { int k, s; cd_mul_basis(16, i, j, &k, &s); T16[i][j][k] += s; }
 
     SedScheme seed;
-    if (!load_seed_json("parity_cd_records.json", &seed) || !zverify_sed(&seed, T16)) {
-        fprintf(stderr, "Failed to load valid Sedenion seed from parity_cd_records.json!\n");
+    const char *seed_path = (argc > 2) ? argv[2] : "sedenion_record.json";
+    if (!load_seed_json(seed_path, &seed) || !zverify_sed(&seed, T16)) {
+        fprintf(stderr, "Failed to load valid Sedenion seed from %s!\n", seed_path);
         return 1;
     }
     printf("================================================================================\n");
