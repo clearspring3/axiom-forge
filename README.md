@@ -10,7 +10,7 @@ Everything runs comfortably on a normal desktop CPU (default: 4 low-priority thr
 
 ## Headline Formally Proven Discoveries (AMD Ryzen 7 5800X, Zen 3, GCC 14.2.0 `-O3 -march=native`)
 
-All 60+ theorems are independently re-verified from scratch in ~38 seconds via `python prove_all_records.py`.
+All 65+ theorems are independently re-verified from scratch in ~40 seconds via `python prove_all_records.py`.
 
 ### 1. Goldilocks ZK-STARK Field ($p = 2^{64} - 2^{32} + 1$, Plonky2 / Plonky3)
 
@@ -146,6 +146,18 @@ produces `(log u + log v) mod 15` when $u, v \neq 0$, and **automatically sets b
 
 * **Automated Compiler (`forge_lut.py`):** Compiles *any* arbitrary 8-bit function $f:\{0..255\}\to\{0..255\}$ into minimal constant-time `0x70`-window AVX2 code by auto-detecting sign-magnitude and two's-complement (`vpabsb`/`vpsignb`) symmetries + optimal interval covers (e.g. `posit8_tanh` → **6 windows**, `int8_tanh_q5` → **8 windows**, `int8_gelu_q5` → **10 windows**, all 0 errors over 256 inputs).
 
+### 9. Zero-FP Pure-Integer 16-Wide Trigonometric & Geometric Engine (`sin16`, `sincos16`, `log2_add_exp`, `bf16_hypot`, `bf16_atan2`)
+
+Standard DSP, robotics, SDR/FFT, Viterbi/Attention, and RoPE pipelines rely on FP32 Cody-Waite range reduction, `vdivps`, and `vsqrtps`. By decomposing $\sin(\frac{\pi}{2}u) = u + u\cdot Q(u^2)$ and $\cos(\frac{\pi}{2}u) = (1 - u^2) + u^2\cdot R(u^2)$ (so every coefficient fits natively in `Q0.15` without final doubling and `cos` reuses `z^2` and the quadrant fold `mask`!), pairing 16-bit integer `vpmulhrsw` with `0x70`-windowed `vpshufb` power-of-2 scaling and our `0-ULP` `bf16_sqrt` / `bf16_rcp`, `exp_trig_geom_proof.py` and `bench_trig_geom.c` prove and benchmark **5 complete 16-wide Zero-FP Trigonometric & Geometric kernels** that sweep FMA3 FP32 across the board:
+
+| Kernel | AXIOM-FORGE Pure-Int Discovery (0 FP, 0 `vdivps`, 0 `vsqrtps`!) | AVX2 FMA3 FP32 Baseline | **AXIOM 0-FP** | Speedup | Exhaustive Proof |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| **`log2_add_exp_q88`** | 2× `vpshufb` + 1 `vpmullw` (`max + log2(1+2^-d)`) | FMA3 `exp2f + log2f` (2×8-wide) | **4.72 cyc/16** *(0.295/el)* | **8.05×** | ALL 4,096 deltas (`<=1 LSB`, 81.1% 0-LSB) |
+| **`sin16_q15(theta)`** | 14 ops: `u + vpaddsw(u, vpmulhrsw(u, Q(u^2)))` | FMA3 Cody-Waite `sinf` | **4.52 cyc/16** *(0.283/el)* | **3.67×** | ALL 65,536 angles (`<=2 LSB` / 32,767!) |
+| **`sincos16_q15(theta)`** | Shared-`z^2` & shared-`mask` `(sin, cos)` pair | FMA3 Cody-Waite `sincosf` | **10.08 cyc/16** *(0.630/pr)* | **2.90×** | ALL 65,536 angles (`<=2 LSB` both!) |
+| **`bf16_hypot(x, y)`** | Factor-out-$e_M$ + auto-carry + `0-ULP` `sqrt` (**$10^{38}$ safe!**) | Overflow-safe FMA3 `hypot` | **17.41 cyc/16** *(1.088/el)* | **1.17×** | ALL 139,328 pairs (**100% `<=1 ULP`**, 92.3% 0-ULP) |
+| **`bf16_atan2_q15(y, x)`** | Mantissa-`rcp` + 4-term `atan(r)` + 5-op 8-octant fold | FMA3 `vdivps` + `atan2f` | **21.57 cyc/16** *(1.348/el)* | **1.12×** | ALL 16 octant exp diffs (`<=0.185°`) |
+
 ---
 
 ## Quick Start (Build, Prove, and Benchmark in ~45 Seconds)
@@ -195,6 +207,10 @@ gcc -O3 -march=native -mfma bench_fp8_mxfp4_bridge.c -o bench_fp8_mxfp4_bridge -
 python exp_gf256_aes_proof.py
 python forge_lut.py
 gcc -O3 -march=native bench_gf256_aes.c -o bench_gf256_aes && ./bench_gf256_aes
+
+# 12. Prove & benchmark the Zero-FP Pure-Integer 16-Wide Trigonometric & Geometric Engine:
+python exp_trig_geom_proof.py
+gcc -O3 -march=native -mfma bench_trig_geom.c -o bench_trig_geom -lm && ./bench_trig_geom
 ```
 
 ---
@@ -210,6 +226,7 @@ gcc -O3 -march=native bench_gf256_aes.c -o bench_gf256_aes && ./bench_gf256_aes
 * `exp_fp8_e4m3_proof.py` / `bench_fp8_e4m3.c` — Z3 formal proof (`UNSAT` over all $2^{16}$ `(u,a)`) of the `0x70` Saturating-Window `vpshufb` Theorem and exhaustive `0-ULP` proofs & benchmarks for 8 32-wide Zero-FP / Zero-Memory OCP FP8 (`E4M3`) kernels (`sqrt`, `rsqrt`, `rcp`, `tanh`, `sigmoid`, `gelu`, `exp`, `silu`, `3.5×–21.9×` vs hot L1-cache LUT).
 * `exp_fp8_mxfp4_bridge_proof.py` / `bench_fp8_mxfp4_bridge.c` — Z3 formal proof (`UNSAT`) of 8-bit `uint8_t` non-overflow `vpsubusb`/`vpminub` FP8 arithmetic and exhaustive `0-ULP` proofs & benchmarks for Zero-FP `FP8 E4M3 / FP8 E5M2 / MXFP4 E2M1 <-> bfloat16` (`3.4×–15.8×` vs LUT) and native 32-wide `FP8` mul & div (`9.0×–18.7×` vs AVX2 FP32 `vmulps`/`vdivps`).
 * `exp_gf256_aes_proof.py` / `bench_gf256_aes.c` / `forge_lut.py` — Z3 formal proof (`UNSAT`) of the `0xA0`-Zero `vpminub(s, s-15)` $\mathbb{F}_{2^4}$ Log-Domain Theorem, 32-wide constant-time zero-memory `GF(2^8)` `mul`/`div`/`inv`, `AES`/`SM4` S-boxes, Universal 16-window arbitrary 256-byte LUT (`1.66×–8.54×` vs hot L1 LUT), and automated `0x70`-window AVX2 compiler (`forge_lut.py`).
+* `exp_trig_geom_proof.py` / `bench_trig_geom.c` — Exhaustive proofs and benchmarks for 16-wide Zero-FP pure-integer `log2_add_exp_q88` (`8.05×`), `sin16_q15` (`3.67×`), Shared-$z^2$ `sincos16_q15` (`2.90×`), overflow-proof `bf16_hypot` (`1.17×`), and `0-vdivps` `bf16_atan2_q15` (`1.12×`).
 * `forge.c` / `verify.py` / `hillclimb.py` — Scalar x86-64/BMI2/`PCLMULQDQ` CEGIS superoptimizer with native `VirtualAlloc` JIT emitter and `RDTSCP` benchmarker.
 * `forge_avx2.c` / `verify_avx2_search.py` — Native 256-bit AVX2 SIMD CEGIS superoptimizer (evaluates 4×64b or 8×32b witnesses per hardware instruction).
 * `bench_ntt_e2e.c`, `bench_plonky3_nc.c`, `bench_avx2_ultimate.c`, `bench_inline.c`, `bench_avx2.c`, `bench_bitnet_gemv_v2.c` — Reproducible hardware verification and benchmark suites.

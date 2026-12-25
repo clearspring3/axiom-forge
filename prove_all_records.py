@@ -216,6 +216,10 @@ def main():
     import forge_lut
     forge_lut.demo_compiler()
 
+    # 15. Zero-FP Pure-Integer 16-Wide Trigonometric & Geometric Engine (sin16/cos16, log2_add_exp, hypot, atan2)
+    import exp_trig_geom_proof
+    exp_trig_geom_proof.prove_all_trig_geom()
+
 
 if __name__ == "__main__":
     main()
