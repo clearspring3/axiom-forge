@@ -202,6 +202,10 @@ def main():
     import exp_bf16_log_pow_proof
     exp_bf16_log_pow_proof.prove_all_bf16_log_domain()
 
+    # 12. The 0x70 Saturating-Window vpshufb Theorem (UNSAT) & 32-Wide 0-ULP OCP FP8 (E4M3) Engine
+    import exp_fp8_e4m3_proof
+    exp_fp8_e4m3_proof.prove_all_fp8_e4m3()
+
 
 if __name__ == "__main__":
     main()
