@@ -244,6 +244,10 @@ def main():
     import exp_sw_ifma52_secp256k1_bn254_proof
     exp_sw_ifma52_secp256k1_bn254_proof.prove_all()
 
+    # 22. Frontier B: Flip-Graph Bilinear Tensor-Rank Discoveries (<2,2,2>=7 .. <3,3,4>=29, <3,4,4>=40, GF(2^4..6))
+    import exp_bilinear_tensor_proof
+    exp_bilinear_tensor_proof.prove_all()
+
 
 if __name__ == "__main__":
     main()
