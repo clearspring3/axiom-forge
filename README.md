@@ -10,7 +10,7 @@ Everything runs comfortably on a normal desktop CPU (default: 4 low-priority thr
 
 ## Headline Formally Proven Discoveries (AMD Ryzen 7 5800X, Zen 3, GCC 14.2.0 `-O3 -march=native`)
 
-All 15+ theorems are independently re-verified from scratch in ~30 seconds via `python prove_all_records.py`.
+All 20+ theorems are independently re-verified from scratch in ~30 seconds via `python prove_all_records.py`.
 
 ### 1. Goldilocks ZK-STARK Field ($p = 2^{64} - 2^{32} + 1$, Plonky2 / Plonky3)
 
@@ -65,6 +65,20 @@ Conventional wisdom assumes hardware carryless multiplication (`PCLMULQDQ` / `VP
 
 > **Why this matters:** Every squaring kernel above uses **zero carryless multipliers (`0 PCLMULQDQ / 0 VPCLMULQDQ`)**, zero secret-indexed memory loads (100% constant-time in-register `vpshufb`), and runs on every x86-64 CPU since SSSE3 (2006) / AVX2 (2013) while still outperforming dedicated `VPCLMULQDQ` silicon on modern Zen 3.
 
+### 5. Zero-FP Pure-Integer 16-Wide AVX2 `bfloat16` Transcendentals (Beating Hardware `vsqrtps`, `vrsqrtps`, `vrcpps` & FMA3 `expf`)
+
+Every AI runtime on AVX2 unpacks 16× `bfloat16` into two 8-wide `fp32` vectors, invokes hardware floating-point units (`vsqrtps`, `vrsqrtps`, `vrcpps`) or FMA3 polynomials (`expf`), and packs back to `bfloat16`. Exploiting `bfloat16`'s 7-bit mantissa and 14-exponent fixed-point scale-fusion via in-register `vpshufb` + 16-bit integer multiplies (`vpmullw` / `vpmulhuw` / `vpmulhrsw`), `bench_bf16_transcendentals.c` and `exp_bf16_transcendentals_proof.py` compute **16 `bfloat16` transcendentals per register with ZERO floating-point instructions** — exhaustively verified across **all 65,536 `bfloat16` bit patterns**:
+
+| Kernel | AXIOM-FORGE Pure-Int Discovery | Hardware / FP32 AVX2 Baseline | Baseline (cyc/16) | **AXIOM 0-FP** | Speedup | Exhaustive Proof (All 65,536 `bf16`) |
+| :--- | :--- | :--- | :---: | :---: | :---: | :--- |
+| **`bf16_sqrt(x)`** | 3-LUT `vpshufb` + `vpmullw` (0 FP!) | Hardware `vsqrtps` (2×8-wide) | 9.57 cyc | **3.69 cyc** *(0.23/el)* | **2.59×** | **100.00% `0-ULP` IEEE-754 RNE** (0/32,512 errs!) |
+| **`bf16_rcp(x)`** | 3-LUT `vpshufb` + carry-bit-7 (0 FP!) | Hardware `vrcpps` (2×8-wide) | 7.38 cyc | **3.77 cyc** *(0.24/el)* | **1.96×** | **100.00% `0-ULP` IEEE-754 RNE** (0/64,512 errs!) |
+| **`bf16_rsqrt(x)`** | 2-LUT `vpshufb` + `vpmulhrsw` (0 FP!) | Hardware `vrsqrtps` (2×8-wide) | 7.32 cyc | **3.14 cyc** *(0.20/el)* | **2.33×** | **100.00% `≤1-ULP`** (92.19% `0-ULP`) |
+| **`bf16_exp(x)`** | Scale-Fused $\log_2 e$ Q7.8 + `vpshufb` (0 FP!) | FMA3 degree-4 `expf` (2×8-wide) | 18.72 cyc | **9.58 cyc** *(0.60/el)* | **1.95×** | **100.00% `≤1-ULP`** (96.71% `0-ULP` + clamps) |
+| **`bf16_exp2(x)`** | Exact $2^k$ Q7.8 + `vpshufb` (0 FP!) | FMA3 degree-4 `exp2f` (2×8-wide) | 17.39 cyc | **9.46 cyc** *(0.59/el)* | **1.84×** | **100.00% `≤1-ULP`** (98.42% `0-ULP` + clamps) |
+
+> **Notable result:** `bf16_rcp_0ulp` is both **1.96× faster** *and* **strictly more accurate** than Intel/AMD hardware `vrcpps` (0 mismatches across all 64,512 signed normal `bfloat16` inputs), and `bf16_sqrt_0ulp` beats dedicated hardware `vsqrtps` by **2.59×** while matching `sqrt(double)` rounded to `bfloat16` on **every single one of all 32,512 positive normal inputs** — without executing a single floating-point instruction.
+
 ---
 
 ## Quick Start (Build, Prove, and Benchmark in ~45 Seconds)
@@ -95,6 +109,10 @@ python exp_pqc_const_synth.py
 # 7. Prove & benchmark the Zero-CLMUL Binary Extension Field breakthroughs (GF(2^128), GF(2^64), GF(2^192)):
 python exp_binary_field_breakthroughs.py
 gcc -O3 -march=native -mavx2 -mvpclmulqdq bench_binary_fields.c -o bench_binary_fields && ./bench_binary_fields
+
+# 8. Prove & benchmark the Zero-FP Pure-Integer 16-Wide AVX2 bfloat16 Transcendentals:
+python exp_bf16_transcendentals_proof.py
+gcc -O3 -march=native -mfma bench_bf16_transcendentals.c -o bench_bf16_transcendentals -lm && ./bench_bf16_transcendentals
 ```
 
 ---
@@ -105,6 +123,7 @@ gcc -O3 -march=native -mavx2 -mvpclmulqdq bench_binary_fields.c -o bench_binary_
 * `prove_all_records.py` — Standalone Z3 5.5.0 formal proof certificate verifier for all headline theorems.
 * `exp_pqc_const_synth.py` / `exp_pqc_zk_breakthroughs.py` — Zero-hint CEGIS magic-constant synthesizer and Z3 proofs for NIST FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), and Monty31.
 * `exp_binary_field_breakthroughs.py` / `bench_binary_fields.c` — Z3 formal proofs (`UNSAT` over $2^{64}$, $2^{128}$, $2^{192}$) and Zen 3 `RDTSCP` benchmarks for Zero-CLMUL `vpshufb` Frobenius squaring & Prefix-XOR square root in $\mathbb{F}_{2^{128}}, \mathbb{F}_{2^{64}}, \mathbb{F}_{2^{192}}$.
+* `exp_bf16_transcendentals_proof.py` / `bench_bf16_transcendentals.c` — Exhaustive 65,536-input bit-level proofs and benchmarks for 16-wide Zero-FP pure-integer AVX2 `bfloat16` `sqrt` (0-ULP), `rcp` (0-ULP), `rsqrt`, `exp`, and `exp2`.
 * `forge.c` / `verify.py` / `hillclimb.py` — Scalar x86-64/BMI2/`PCLMULQDQ` CEGIS superoptimizer with native `VirtualAlloc` JIT emitter and `RDTSCP` benchmarker.
 * `forge_avx2.c` / `verify_avx2_search.py` — Native 256-bit AVX2 SIMD CEGIS superoptimizer (evaluates 4×64b or 8×32b witnesses per hardware instruction).
 * `bench_ntt_e2e.c`, `bench_plonky3_nc.c`, `bench_avx2_ultimate.c`, `bench_inline.c`, `bench_avx2.c`, `bench_bitnet_gemv_v2.c` — Reproducible hardware verification and benchmark suites.
