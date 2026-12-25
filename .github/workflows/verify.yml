@@ -102,6 +102,14 @@ jobs:
             gcc -O3 -march=native bench_bilinear_tensor_avx2.c -o bench_bilinear_tensor_avx2
             ./bench_bilinear_tensor_avx2
 
+            gcc -O3 -march=native forge_tensor_z.c -o forge_tensor_z -lpthread
+            ./forge_tensor_z conv2d_22 9 2 1 1
+            ./forge_tensor_z sym3_sym3 15 3 1 1
+            ./forge_tensor_z zorn_oct 22 4 1 1
+
+            gcc -O3 -march=native -mfma bench_bilinear_z_avx2.c -o bench_bilinear_z_avx2 -lm
+            ./bench_bilinear_z_avx2
+
             if grep -q vpclmulqdq /proc/cpuinfo; then
               echo "--- Zero-CLMUL vs VPCLMULQDQ (Binary Extension Fields) ---"
               gcc -O3 -march=native -mavx2 -mvpclmulqdq bench_binary_fields.c -o bench_binary_fields

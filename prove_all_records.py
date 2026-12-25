@@ -248,6 +248,10 @@ def main():
     import exp_bilinear_tensor_proof
     exp_bilinear_tensor_proof.prove_all()
 
+    # 23. Frontier C: Characteristic-0 Signed Z ({-1,0,+1}) Bilinear Discoveries (14 Algebras, Zorn Split-Oct=22, Sym/Skew MatMul)
+    import exp_bilinear_z_proof
+    exp_bilinear_z_proof.prove_all()
+
 
 if __name__ == "__main__":
     main()
