@@ -7,7 +7,14 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
 #include <windows.h>
+static void set_low_priority(void) {
+    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+}
+#else
+static void set_low_priority(void) {}
+#endif
 #include <immintrin.h>
 #include <x86intrin.h>
 
@@ -108,7 +115,7 @@ static inline __m256i axiom_avx2_add(__m256i v0, __m256i v1) {
 }
 
 int main(void) {
-    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+    set_low_priority();
 
     // Exhaustive cross-verification on 1,000,000 random 4-wide vectors (4,000,000 128-bit pairs!)
     uint64_t rng = 0x20261224DEADBEEFULL;

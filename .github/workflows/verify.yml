@@ -1,0 +1,52 @@
+name: Z3 Formal Proofs & Cross-CPU Silicon Verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  prove-and-bench:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show cloud runner CPU model & ISA flags
+        run: |
+          lscpu | grep -E "Model name|Architecture|Flags" || true
+          gcc --version
+
+      - name: Setup Python & install z3-solver
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Z3
+        run: pip install --quiet z3-solver
+
+      - name: Run Master Z3 Formal Proof Suite (15+ UNSAT Theorems)
+        run: |
+          python prove_all_records.py
+          python exp_pqc_zk_breakthroughs.py
+
+      - name: Build & run AVX2 Goldilocks, PQC, and Binary-Field benchmarks
+        run: |
+          gcc -O3 -march=native bench_avx2_ultimate.c -o bench_avx2_ultimate
+          ./bench_avx2_ultimate
+
+          gcc -O3 -march=native bench_mlkem_compress.c -o bench_mlkem_compress
+          ./bench_mlkem_compress
+
+          gcc -O3 -march=native bench_pqc_zk_records.c -o bench_pqc_zk_records
+          ./bench_pqc_zk_records
+
+          if grep -q vpclmulqdq /proc/cpuinfo; then
+            echo "Runner supports VPCLMULQDQ — benchmarking Zero-CLMUL vs VPCLMULQDQ:"
+            gcc -O3 -march=native -mavx2 -mvpclmulqdq bench_binary_fields.c -o bench_binary_fields
+            ./bench_binary_fields
+          else
+            echo "Runner lacks VPCLMULQDQ (AVX2+PCLMULQDQ only) — skipping VPCLMULQDQ comparison."
+          fi

@@ -1,6 +1,8 @@
 # AXIOM-FORGE: Bare-Metal x86-64 & 256-Bit AVX2 Formal CEGIS Superoptimizer
 
-**AXIOM-FORGE** is a lightweight, zero-dependency desktop superoptimizer that evolves raw x86-64 (BMI1/BMI2/`PCLMULQDQ`/carry-flag) and **256-bit AVX2 SIMD** algorithms directly on silicon and **mathematically proves every discovery 100% exact over its entire input domain ($2^{64}$, $2^{96}$, $2^{128}$) using Z3 bit-vector SMT (`UNSAT`)**.
+[![Z3 Formal Proofs & Silicon Verification](https://github.com/clearspring3/axiom-forge/actions/workflows/verify.yml/badge.svg)](https://github.com/clearspring3/axiom-forge/actions/workflows/verify.yml)
+
+**AXIOM-FORGE** is a lightweight, zero-dependency desktop superoptimizer that evolves raw x86-64 (BMI1/BMI2/`PCLMULQDQ`/carry-flag) and **256-bit AVX2 SIMD** algorithms directly on silicon and **mathematically proves every discovery 100% exact over its entire input domain ($2^{64}$, $2^{96}$, $2^{128}$, $2^{192}$) using Z3 bit-vector SMT (`UNSAT`)**.
 
 Everything runs comfortably on a normal desktop CPU (default: 4 low-priority threads, 0% GPU).
 
@@ -39,8 +41,8 @@ With **zero human-supplied magic constants**, `exp_pqc_const_synth.py` and `exp_
 
 | Target | Discovery | Baseline | Baseline | **AXIOM-FORGE** | Speedup | Z3 Proof (`UNSAT`) |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: |
-| **ML-KEM-1024 `Compress_5` (256c)** | **2-op** 16-lane `vpmulhrsw(x, 315) & 31` | 32-bit AVX2 reciprocal | 95.15 cyc | **13.31 cyc** | **7.15×** | ALL 3,329 inputs |
-| **ML-KEM-768 `Compress_4` (256c)** | 16-lane `(vpmulhuw(x, 630) + 1) >> 1 & 15` | 32-bit AVX2 reciprocal | 94.36 cyc | **16.06 cyc** | **5.87×** | ALL 3,329 inputs |
+| **ML-KEM-1024 `Compress_5` (256c)** | **2-op, 1-mul** `vpmulhrsw(x, 315) & 31` | `mlkem-native` / `pq-crystals` (2-mul 16-lane) | 14.94 cyc *(99.8 cyc 32b)* | **13.53 cyc** | **1.10× vs SOTA** *(7.37× vs 32b)* | ALL 3,329 inputs |
+| **ML-KEM-768 `Compress_4` (256c)** | 1-mul `((vpmulhuw(x, 630) + 1) >> 1) & 15` | `mlkem-native` / `pq-crystals` (2-mul 16-lane) | 14.64 cyc *(96.2 cyc 32b)* | 16.16 cyc | *0.91× vs SOTA (1 mul vs 2)* | ALL 3,329 inputs |
 | **ML-KEM `Decompress_{4,5,10,11}`** | **2-op** 16-lane `vpmulhrsw(y << (15-d), 3329)` | Multiply + add + shift | — | **2 ops / 16c** | — | ALL $2^d$ inputs |
 | **ML-KEM `poly_reduce` (256c)** | **3-op** `vpmulhrsw(a, 10)` → `vpmullw` → `vpsubw` | Official `pq-crystals` 4-op AVX2 | 23.06 cyc | **20.17 cyc** | **1.14×** | ALL 65,536 `i16` |
 | **ML-DSA `reduce32` (latency)** | Zero-multiplier `(a-(t<<23))+((t<<13)-t)` | Official `pq-crystals` `vpmulld` | 8.17 cyc | **7.31 cyc** | **1.12×** | ALL valid `i32` |
