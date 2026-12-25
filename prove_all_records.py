@@ -196,9 +196,11 @@ def main():
     import exp_binary_field_breakthroughs
     exp_binary_field_breakthroughs.prove_all_binary_fields()
 
-    # 11. Pure-Integer 16-Wide AVX2 bfloat16 Transcendentals (Exhaustive ALL 65,536 bit patterns!)
+    # 11. Pure-Integer 16-Wide AVX2 bfloat16 Transcendentals & Log-Domain Algebra (ALL 65,536 inputs!)
     import exp_bf16_transcendentals_proof
     exp_bf16_transcendentals_proof.prove_all_bf16()
+    import exp_bf16_log_pow_proof
+    exp_bf16_log_pow_proof.prove_all_bf16_log_domain()
 
 
 if __name__ == "__main__":
