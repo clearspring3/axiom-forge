@@ -220,6 +220,10 @@ def main():
     import exp_trig_geom_proof
     exp_trig_geom_proof.prove_all_trig_geom()
 
+    # 16. Zero-FP Pure-Integer Transformer Nonlinearity Engine (Softmax, RoPE, RMSNorm, SwiGLU — 0.000% FP!)
+    import exp_zero_fp_transformer_proof
+    exp_zero_fp_transformer_proof.prove_all_zero_fp_transformer()
+
 
 if __name__ == "__main__":
     main()

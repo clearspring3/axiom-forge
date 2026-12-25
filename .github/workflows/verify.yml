@@ -74,6 +74,9 @@ jobs:
             gcc -O3 -march=native -mfma bench_trig_geom.c -o bench_trig_geom -lm
             ./bench_trig_geom
 
+            gcc -O3 -march=native -mfma bench_zero_fp_transformer.c -o bench_zero_fp_transformer -lm
+            ./bench_zero_fp_transformer
+
             if grep -q vpclmulqdq /proc/cpuinfo; then
               echo "--- Zero-CLMUL vs VPCLMULQDQ (Binary Extension Fields) ---"
               gcc -O3 -march=native -mavx2 -mvpclmulqdq bench_binary_fields.c -o bench_binary_fields
