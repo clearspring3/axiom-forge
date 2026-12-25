@@ -8,7 +8,7 @@ Everything runs comfortably on a normal desktop CPU (default: 4 low-priority thr
 
 ## Headline Formally Proven Discoveries (AMD Ryzen 7 5800X, Zen 3, GCC 14.2.0 `-O3 -march=native`)
 
-All 10 theorems are independently re-verified from scratch in ~30 seconds via `python prove_all_records.py`.
+All 15+ theorems are independently re-verified from scratch in ~30 seconds via `python prove_all_records.py`.
 
 ### 1. Goldilocks ZK-STARK Field ($p = 2^{64} - 2^{32} + 1$, Plonky2 / Plonky3)
 
@@ -48,6 +48,21 @@ With **zero human-supplied magic constants**, `exp_pqc_const_synth.py` and `exp_
 
 * **NIST FIPS 204 ML-DSA (Dilithium, $q = 8380417$):** `exp_pqc_const_synth.py` also synthesizes full unsigned 32-bit reciprocal `M = 0x3ffbec14` (`shift = 53`), Z3-proven over all $2^{32}$ inputs.
 
+### 4. Zero-CLMUL Binary Extension Fields ($\mathbb{F}_{2^{128}}$, $\mathbb{F}_{2^{64}}$, $\mathbb{F}_{2^{192}}$ — Binius / AES-GCM / Plonky3 `binary-field`)
+
+Conventional wisdom assumes hardware carryless multiplication (`PCLMULQDQ` / `VPCLMULQDQ`) is optimal for squaring and square-rooting in polynomial-basis binary fields $\mathbb{F}_2[x]/(x^n + T)$. Using **Pre-Interleaved Shift-Invariant `vpshufb` Frobenius Reduction** and the **Prefix-XOR Algebraic Root Identity** ($\sqrt{x} = x^{32}\sum_{i=0}^{31} x^i + (x^3 + x)$ in $\mathbb{F}_{2^{64}}$), `exp_binary_field_breakthroughs.py` proves (`UNSAT` in `<0.8s` total) and `bench_binary_fields.c` benchmarks **100% constant-time, zero-`CLMUL` / zero-`PEXT` kernels** that beat hardware `VPCLMULQDQ` on Zen 3:
+
+| Kernel | Discovery | Baseline | Latency | Throughput | Z3 Proof (`UNSAT`) |
+| :--- | :--- | :--- | :---: | :---: | :---: |
+| **$\mathbb{F}_{2^{128}}$ `square` (2-wide AVX2)** | **0-`CLMUL`** Pre-Interleaved 5-LUT `vpshufb` | Plonky3 `PackedGhash128::square` (4 `vpclmulqdq`) | 14.60 → **9.23 cyc** (**1.58×**) | 6.71 → **4.42 cyc/vec** (**1.52×**) | ALL $2^{128}$ (0.13s) |
+| **$\mathbb{F}_{2^{128}}$ `square` (1-wide SSSE3)** | **0-`CLMUL`** Drop-in `poly_square_128` (SSSE3+) | Plonky3 `poly_square_128` (4 `pclmulqdq`) | 14.57 → **9.36 cyc** (**1.56×**) | — | ALL $2^{128}$ (0.13s) |
+| **$\mathbb{F}_{2^{64}}$ `square` (4-wide AVX2)** | **0-`CLMUL`** 4-LUT `vpshufb` (single-byte overflow) | 4-wide `VPCLMULQDQ` (6 `vpclmulqdq`) | 14.08 → **10.16 cyc** (**1.39×**) | 10.09 → **4.87 cyc/vec** (**2.07×**) | ALL $2^{64}$ (0.09s) |
+| **$\mathbb{F}_{2^{192}}$ `square` (1-YMM AVX2)** | **0-`CLMUL`** All 3 $\mathbb{F}_{2^{64}}$ limbs in 1 `ymm` | Plonky3 `poly_square_192` (9 `pclmulqdq`) | 22.11 → **17.05 cyc** (**1.30×**) | 15.08 → **5.81 cyc/vec** (**2.59×**) | ALL $2^{192}$ (0.30s) |
+| **$\mathbb{F}_{2^{128}}$ `sqrt` (1-wide / 2-wide)** | **0-`PEXT`** `vpshufb` + `(w \| (w >> 4))` deinterleave | Plonky3 `poly_sqrt_128` (scalar unshuffle + `clmul`) | 37.23 → **17.34 cyc** (**2.15×**) | 21.07 → **4.01 cyc/el** (**5.25×**) | ALL $2^{128}$ (0.18s) |
+| **$\mathbb{F}_{2^{64}}$ `sqrt` (4-wide AVX2)** | **0-`CLMUL`**, **0-`PEXT`** 5-step Prefix-XOR root | Plonky3 `poly_sqrt_64` (scalar unshuffle + `clmul`) | 32.80 → **23.67 cyc** (**1.39×**) | 13.58 → **2.88 cyc/el** (**4.71×**) | ALL $2^{64}$ (0.05s) |
+
+> **Why this matters:** Every squaring kernel above uses **zero carryless multipliers (`0 PCLMULQDQ / 0 VPCLMULQDQ`)**, zero secret-indexed memory loads (100% constant-time in-register `vpshufb`), and runs on every x86-64 CPU since SSSE3 (2006) / AVX2 (2013) while still outperforming dedicated `VPCLMULQDQ` silicon on modern Zen 3.
+
 ---
 
 ## Quick Start (Build, Prove, and Benchmark in ~45 Seconds)
@@ -74,6 +89,10 @@ python hillclimb.py
 python verify_avx2_search.py
 # 6. Run automated CEGIS magic-constant synthesis on NIST Kyber & Dilithium:
 python exp_pqc_const_synth.py
+
+# 7. Prove & benchmark the Zero-CLMUL Binary Extension Field breakthroughs (GF(2^128), GF(2^64), GF(2^192)):
+python exp_binary_field_breakthroughs.py
+gcc -O3 -march=native -mavx2 -mvpclmulqdq bench_binary_fields.c -o bench_binary_fields && ./bench_binary_fields
 ```
 
 ---
@@ -82,7 +101,8 @@ python exp_pqc_const_synth.py
 
 * `AXIOM_PROVEN_SUITE.h` — Drop-in C/AVX2 header containing all Z3-proven Goldilocks, Mersenne31, BabyBear, and Q4_0 kernels.
 * `prove_all_records.py` — Standalone Z3 5.5.0 formal proof certificate verifier for all headline theorems.
-* `exp_pqc_const_synth.py` — Zero-hint CEGIS magic-constant synthesizer for NIST FIPS 203 (ML-KEM Kyber) & FIPS 204 (ML-DSA Dilithium).
+* `exp_pqc_const_synth.py` / `exp_pqc_zk_breakthroughs.py` — Zero-hint CEGIS magic-constant synthesizer and Z3 proofs for NIST FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), and Monty31.
+* `exp_binary_field_breakthroughs.py` / `bench_binary_fields.c` — Z3 formal proofs (`UNSAT` over $2^{64}$, $2^{128}$, $2^{192}$) and Zen 3 `RDTSCP` benchmarks for Zero-CLMUL `vpshufb` Frobenius squaring & Prefix-XOR square root in $\mathbb{F}_{2^{128}}, \mathbb{F}_{2^{64}}, \mathbb{F}_{2^{192}}$.
 * `forge.c` / `verify.py` / `hillclimb.py` — Scalar x86-64/BMI2/`PCLMULQDQ` CEGIS superoptimizer with native `VirtualAlloc` JIT emitter and `RDTSCP` benchmarker.
 * `forge_avx2.c` / `verify_avx2_search.py` — Native 256-bit AVX2 SIMD CEGIS superoptimizer (evaluates 4×64b or 8×32b witnesses per hardware instruction).
 * `bench_ntt_e2e.c`, `bench_plonky3_nc.c`, `bench_avx2_ultimate.c`, `bench_inline.c`, `bench_avx2.c`, `bench_bitnet_gemv_v2.c` — Reproducible hardware verification and benchmark suites.

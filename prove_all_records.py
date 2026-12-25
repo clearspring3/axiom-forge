@@ -187,10 +187,14 @@ def main():
                     [z3.ULE(d0, z3.BitVecVal(2, 8)), z3.ULE(d1, z3.BitVecVal(2, 8))])
 
     print("=" * 94)
-    print(f"MASTER VERIFICATION RESULT: {'ALL 9 THEOREMS 100% MATHEMATICALLY PROVEN!' if all_ok else 'FAILURE!'}")
+    print(f"CORE SUITE RESULT: {'ALL 10 CORE THEOREMS 100% MATHEMATICALLY PROVEN!' if all_ok else 'FAILURE!'}")
     print("=" * 94)
     if not all_ok:
         raise SystemExit(1)
+
+    # 10. Binary Extension Fields GF(2^128), GF(2^64), GF(2^192) Zero-CLMUL Frobenius & Prefix-XOR Root Suite
+    import exp_binary_field_breakthroughs
+    exp_binary_field_breakthroughs.prove_all_binary_fields()
 
 
 if __name__ == "__main__":
