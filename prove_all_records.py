@@ -232,6 +232,14 @@ def main():
     import exp_sw_ifma_curve25519_proof
     exp_sw_ifma_curve25519_proof.prove_all_sw_ifma()
 
+    # 19. forge_avx2 Zero-Constant Unsigned 64-Bit Alien Theorems & 3-vpmuludq Overflow-Free Karatsuba Mersenne-61
+    import exp_mersenne61_forge_proof
+    exp_mersenne61_forge_proof.prove_all()
+
+    # 20. Parallel-FMA + Parallel-Carry 3-Limb SW_MADD44 Poly1305 (p = 2^130 - 5) Infinite-Length Inductive Proof
+    import exp_poly1305_sw_ifma_proof
+    exp_poly1305_sw_ifma_proof.prove_all()
+
 
 if __name__ == "__main__":
     main()

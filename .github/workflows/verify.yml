@@ -86,6 +86,12 @@ jobs:
             gcc -O3 -march=native -mfma bench_sw_ifma_curve25519.c -o bench_sw_ifma_curve25519
             ./bench_sw_ifma_curve25519
 
+            gcc -O3 -march=native bench_mersenne61_avx2.c -o bench_mersenne61_avx2
+            ./bench_mersenne61_avx2
+
+            gcc -O3 -march=native -mfma bench_poly1305_sw_ifma.c -o bench_poly1305_sw_ifma
+            ./bench_poly1305_sw_ifma
+
             if grep -q vpclmulqdq /proc/cpuinfo; then
               echo "--- Zero-CLMUL vs VPCLMULQDQ (Binary Extension Fields) ---"
               gcc -O3 -march=native -mavx2 -mvpclmulqdq bench_binary_fields.c -o bench_binary_fields

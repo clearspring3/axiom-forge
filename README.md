@@ -210,6 +210,38 @@ AMD Zen 1/2/3 and Intel 12th/13th/14th/Core-Ultra desktop CPUs **lack AVX-512 IF
 | **`fe25519_sq` (255-bit squaring)** | 43.71 cyc/sq | **19.86 cyc/sq** *(15 SW-IFMA / 4)* | **2.20×** | Z3 `UNSAT` + RFC 7748 |
 | **`fe25519_mul` (255-bit multiply)** | 64.69 cyc/mul | **35.87 cyc/mul** *(25 SW-IFMA / 4)* | **1.80×** | Z3 `UNSAT` + RFC 7748 |
 
+### 14. `forge_avx2` Zero-Constant 64-Bit Unsigned Alien Theorems & 3-`vpmuludq` Karatsuba `Mersenne-61` ($p = 2^{61}-1$)
+
+Unleashing our native 256-bit SIMD CEGIS superoptimizer (`forge_avx2`, 5.8M programs/sec) with zero constant registers allowed (`VCONST` disabled!) synthesized **two brand-new zero-constant mathematical identities** for unsigned 64-bit arithmetic on signed-only SIMD hardware (AVX2, SSE4.2, NEON, WASM SIMD), both formally proven `UNSAT` in Z3 ([exp_mersenne61_forge_proof.py](exp_mersenne61_forge_proof.py), `0.420s` total):
+
+1. **Universal Zero-Constant Unsigned Comparison Theorem** (4 ops, **0 constants**, holds for $W \in \{8, 16, 32, 64\}$ — eliminates the `0x8000000000000000` sign-bias register!):
+   $$(a <_u b) \;\equiv\; \Big((a \oplus b) \oplus (a >_s b)\Big) \;>_s\; (a >_s b)$$
+2. **Zero-Constant Unsigned Carry-Out & Saturating-Add Theorem** (5 ops carry-out / 6 ops `u64_sat_add`, **0 sign-bias constants**, proven over all $2^{128}$ pairs!):
+   $$\text{carry\_out}(a + b) \;\equiv\; \Big(0 \;>_s\; \text{blend}_8\big(a \mathbin{|} b,\; a \mathbin{\&} b,\; a + b\big)\Big)$$
+3. **3-`vpmuludq` Overflow-Free 4-Wide Karatsuba `Mersenne-61` ($p = 2^{61}-1$)**: Splitting $a = a_0 + 2^{31} a_1$, $b = b_0 + 2^{31} b_1$ yields $a_0 + a_1 < 3\cdot 2^{30} < 2^{32}$ and $(a_0+a_1)(b_0+b_1) < 9\cdot 2^{60} < 2^{64}$ with **zero overflow**, folding $S = p_0 + 2p_2 + ((m \mathbin{\&} (2^{30}-1))\ll 31) + (m \gg 30) < 2^{63}$ (and $S + m_{\text{word}} < 2^{64}$ for fused rolling hashes!) into `forge_avx2`'s 6-op canonical `m61_reduce64` (`0.088s UNSAT` over all $2^{64}$ inputs!). Verified across 5,000,000+ ops on Zen 3 ([bench_mersenne61_avx2.c](bench_mersenne61_avx2.c)):
+
+| Kernel (`Mersenne-61`, $p = 2^{61}-1$) | Scalar 64b `uint128` | **AXIOM 4/8-Wide AVX2** | Speedup | Proof (`UNSAT`) |
+| :--- | :---: | :---: | :---: | :---: |
+| **Carter-Wegman Universal PolyHash (8-way)** | 10.21 cyc/word | **2.36 cyc/word** *(0.295 cpb!)* | **4.32×** | ALL $2^{122}$ (`0.046s`) |
+| **`M61` Squaring (3-mul zero-sub)** | 3.71 cyc/el | **1.24 cyc/el** | **2.99×** | ALL $2^{61}$ (`0.024s`) |
+| **`M61` $\mathbb{F}_{p^2}$ 122-Bit Extension Mul** | 16.25 cyc/el | **5.90 cyc/el** *(9 muls / 4)* | **2.75×** | ALL $2^{244}$ (`0.046s`) |
+| **`M61` Field Mul (3-mul Karatsuba / 4-mul)** | 4.26 cyc/el | **1.89 / 1.60 cyc/el** | **2.25× / 2.66×** | ALL $2^{122}$ (`0.046s`) |
+
+### 15. Parallel-FMA + Parallel-Carry 3-Limb Software-IFMA (`SW_MADD44`) `Poly1305` ($p = 2^{130}-5$, RFC 8439)
+
+Standard AVX2 `Poly1305` (OpenSSL/BoringSSL/Floodyberry) splits 130 bits into **5 limbs of 26 bits** requiring **25 `vpmuludq` multiplications** per 4 blocks. Using our Fixed-Exponent IEEE-754 FMA theorem with **$B_{\text{HI}} = 3 \cdot 2^{95}$** (`0x45F8...`, exact constant **ULP $= 2^{44}$** == exact 3-limb `Poly1305` radix!), [exp_poly1305_sw_ifma_proof.py](exp_poly1305_sw_ifma_proof.py) formally proves (`0.019s UNSAT`) **4 theorems including inductive infinite-message loop closure**:
+
+- **64% Fewer Limb Multiplications:** **3 limbs of 44 bits** (`44+44+42`) = **ONLY 9 products** vs OpenSSL's 25 `vpmuludq`!
+- **All 9 FMAs 100% Parallel + Raw 64-Bit Modular Mantissa Sum:** `bits(t0) + bits(t1) + bits(t2) - 3*bits(B_HI)` extracts the exact 44-bit-shifted carry sum $q_0 + q_1 + q_2$ with **zero shifts** (`0.0009s UNSAT`), followed by **parallel carry-free 3-limb normalization** proven inductively closed (`l0,l1 < 2^45, l2 < 2^43` forever for infinite all-`0xFF` streams, `0.0076s UNSAT`).
+- Verified **100% bit-exact** against official **RFC 8439 Section 2.5.2** + 12 message sizes (`64 B`–`64 KB`) + adversarial all-`0xFF` ([bench_poly1305_sw_ifma.c](bench_poly1305_sw_ifma.c)), beating **BOTH** scalar 64-bit `uint128` (`3.21×`) **AND** OpenSSL-grade 5-limb 25-`vpmuludq` AVX2 (`1.18×–1.23×` faster!) on Zen 3 (`RDTSCP`):
+
+| Message Size (`Poly1305`, RFC 8439) | Scalar 64b `uint128` | OpenSSL 5-Limb 25-`vpmuludq` AVX2 | **AXIOM 3-Limb 9-Mul `SW_MADD44`** | Speedup (vs `u128` / vs 5-Limb) |
+| :--- | :---: | :---: | :---: | :---: |
+| **1,024 B** *(4-way)* | 1.649 cpb | 0.848 cpb | **0.717 cpb** | **2.30×** / **1.18×** |
+| **4,096 B** *(8-way)* | 1.654 cpb | 0.684 cpb | **0.579 cpb** | **2.86×** / **1.18×** |
+| **16,384 B** *(8-way)* | 1.733 cpb | 0.634 cpb | **0.539 cpb** | **3.21×** / **1.17×** |
+| **65,536 B** *(8-way)* | 1.603 cpb | 0.633 cpb | **0.516 cpb** | **3.10×** / **1.23×** |
+
 ---
 
 ## Quick Start (Build, Prove, and Benchmark in ~45 Seconds)
@@ -278,6 +310,14 @@ gcc -O3 -march=native -mfma bench_he_ntt_avx2.c -o bench_he_ntt_avx2 && ./bench_
 # 16. Prove & benchmark Software AVX-512 IFMA (vpmadd52 on plain AVX2) & 4-Wide Curve25519 / RFC 7748 X25519:
 python exp_sw_ifma_curve25519_proof.py
 gcc -O3 -march=native -mfma bench_sw_ifma_curve25519.c -o bench_sw_ifma_curve25519 && ./bench_sw_ifma_curve25519
+
+# 17. Prove & benchmark forge_avx2 Zero-Constant u64 Alien Theorems & 3-mul Karatsuba Mersenne-61 (p = 2^61 - 1):
+python exp_mersenne61_forge_proof.py
+gcc -O3 -march=native bench_mersenne61_avx2.c -o bench_mersenne61_avx2 && ./bench_mersenne61_avx2
+
+# 18. Prove & benchmark Parallel-FMA 3-Limb SW_MADD44 Poly1305 (p = 2^130 - 5, RFC 8439):
+python exp_poly1305_sw_ifma_proof.py
+gcc -O3 -march=native -mfma bench_poly1305_sw_ifma.c -o bench_poly1305_sw_ifma && ./bench_poly1305_sw_ifma
 ```
 
 ---
@@ -298,6 +338,8 @@ gcc -O3 -march=native -mfma bench_sw_ifma_curve25519.c -o bench_sw_ifma_curve255
 * `bench_zero_fp_llm_e2e.c` — End-to-end 100% Zero-FP BitNet-b1.58 Transformer token forward pass (7 Base-3 GEMVs + 2× RMSNorm + 2× RoPE + 10-Head Attention + SwiGLU): `1.96×` faster than AVX2 FMA3 FP32, `20.0×` smaller weights, `cos = 0.999905`, `0` FP instructions (`objdump` audited).
 * `exp_he_twoprod_proof.py` / `bench_he_ntt_avx2.c` — Z3 formal proofs (`UNSAT` over all $q < 2^{50}$ and all $2^{52}$ ints) and Zen 3 benchmarks for 4-wide AVX2 `TwoProd-FMA` 50-bit CKKS/BFV Homomorphic Encryption modular arithmetic (`5.79×` mulmod, `4.56×` full 16,384-point NTT vs scalar `uint128` Shoup/Barrett, zero AVX-512 IFMA!).
 * `exp_sw_ifma_curve25519_proof.py` / `bench_sw_ifma_curve25519.c` — Z3 formal proofs (`UNSAT`) of Fixed-Exponent IEEE-754 FMA Software AVX-512 IFMA (`vpmadd52` on plain AVX2+FMA3) and 4-wide `Curve25519` (`2.20×` squaring, `1.80×` multiply vs 64-bit `uint128`, verified against official RFC 7748 X25519 test vectors across all 4 parallel lanes!).
+* `exp_mersenne61_forge_proof.py` / `bench_mersenne61_avx2.c` — Z3 formal proofs (`UNSAT`, `0.420s`) and Zen 3 benchmarks for `forge_avx2` Zero-Constant 64-bit unsigned comparison & carry-out theorems plus 3-`vpmuludq` Karatsuba `Mersenne-61` (`4.32×` Carter-Wegman PolyHash at `0.295 cpb`, `2.99×` squaring, `2.75×` 122-bit $\mathbb{F}_{p^2}$ mul).
+* `exp_poly1305_sw_ifma_proof.py` / `bench_poly1305_sw_ifma.c` — Z3 formal proofs (`UNSAT`, `0.019s`, including inductive infinite-message closure) and RFC 8439 benchmarks for 3-limb Parallel-FMA `SW_MADD44` `Poly1305` (9 vs 25 limb muls, `0.516 cpb`, `3.21×` vs `uint128` and `1.18×–1.23×` faster than OpenSSL-style 5-limb 25-`vpmuludq` AVX2!).
 * `forge.c` / `verify.py` / `hillclimb.py` — Scalar x86-64/BMI2/`PCLMULQDQ` CEGIS superoptimizer with native `VirtualAlloc` JIT emitter and `RDTSCP` benchmarker.
 * `forge_avx2.c` / `verify_avx2_search.py` — Native 256-bit AVX2 SIMD CEGIS superoptimizer (evaluates 4×64b or 8×32b witnesses per hardware instruction).
 * `bench_ntt_e2e.c`, `bench_plonky3_nc.c`, `bench_avx2_ultimate.c`, `bench_inline.c`, `bench_avx2.c`, `bench_bitnet_gemv_v2.c` — Reproducible hardware verification and benchmark suites.
