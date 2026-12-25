@@ -274,9 +274,8 @@ static int zstep(SedScheme *s, uint64_t *rng, int max_c, int greedy) {
     }
     if (ne == 0) return -1;
     if (greedy) {
-        int scan = (ne < 48) ? ne : 48;
         int start = (int)(xorshift64(rng) % (uint64_t)ne);
-        for (int idx = 0; idx < scan; idx++) {
+        for (int idx = 0; idx < ne; idx++) {
             ZEdge e = edges[(start + idx) % ne];
             for (int dir = 0; dir < 2; dir++) {
                 for (int sidx = 0; sidx < 2; sidx++) {
@@ -351,7 +350,7 @@ static int zplus(SedScheme *s, uint64_t *rng, int max_c) {
 }
 
 /* Load terms from sedenion_record.json (or any JSON with a "terms" array of 16D terms) */
-static int load_seed_json(const char *path, SedScheme *s) {
+static int load_seed_json(const char *path, SedScheme *s, int max_c) {
     FILE *f = fopen(path, "r");
     if (!f) return 0;
     fseek(f, 0, SEEK_END); long sz = ftell(f); rewind(f);
@@ -374,13 +373,25 @@ static int load_seed_json(const char *path, SedScheme *s) {
         for (int i = 0; i < 16; i++) { s->v[s->R][i] = (int8_t)strtol(p, &p, 10); if (*p == ',') p++; }
         p = strchr(p, '['); p++;
         for (int i = 0; i < 16; i++) { s->w[s->R][i] = (int8_t)strtol(p, &p, 10); if (*p == ',') p++; }
-        zcanon_term(s, s->R, 1);
+        if (zcanon_term(s, s->R, max_c) <= 0) { free(buf); return 0; }
         s->R++;
         p = strchr(p, ']'); if (p) p++;
         p = strchr(p, ']'); if (p) p++;
     }
     free(buf);
     return s->R > 0;
+}
+
+static int scheme_max_coeff(const SedScheme *s) {
+    int mc = 0;
+    for (int r = 0; r < s->R; r++) {
+        for (int i = 0; i < 16; i++) {
+            int a = abs((int)s->u[r][i]); if (a > mc) mc = a;
+            int b = abs((int)s->v[r][i]); if (b > mc) mc = b;
+            int c = abs((int)s->w[r][i]); if (c > mc) mc = c;
+        }
+    }
+    return mc;
 }
 
 typedef struct {
@@ -390,6 +401,16 @@ typedef struct {
 
 static volatile int G_STOP = 0;
 static volatile int G_BEST_R = 999;
+static SedScheme G_BEST;
+#ifdef _WIN32
+static CRITICAL_SECTION G_LOCK;
+static void glock(void) { EnterCriticalSection(&G_LOCK); }
+static void gunlock(void) { LeaveCriticalSection(&G_LOCK); }
+#else
+static pthread_mutex_t G_LOCK = PTHREAD_MUTEX_INITIALIZER;
+static void glock(void) { pthread_mutex_lock(&G_LOCK); }
+static void gunlock(void) { pthread_mutex_unlock(&G_LOCK); }
+#endif
 
 #ifdef _WIN32
 static DWORD WINAPI worker_fn(LPVOID arg)
@@ -405,7 +426,17 @@ static void *worker_fn(void *arg)
 
     for (int path = 0; !G_STOP; path++) {
         if ((path & 3) == 0 && ((double)(clock() - wa->t0) / (double)CLOCKS_PER_SEC) >= wa->max_sec) { G_STOP = 1; break; }
-        SedScheme cur = (path % 8 == 0) ? wa->best : pool[xorshift64(&rng) % (uint64_t)pool_n];
+        /* Sync with shared global best whenever another thread beats our rank! */
+        if (G_BEST_R < wa->best.R) {
+            glock();
+            if (G_BEST.R < wa->best.R) {
+                wa->best = G_BEST;
+                wa->best_add = zadd_cost(&wa->best);
+                pool[0] = wa->best; pool_n = 1;
+            }
+            gunlock();
+        }
+        SedScheme cur = (path % 6 == 0) ? wa->best : pool[xorshift64(&rng) % (uint64_t)pool_n];
         int no_greedy = 0;
         if (path > 0 && (path % 3 == 0) && cur.R <= wa->best.R + 1) {
             if (zplus(&cur, &rng, wa->max_c)) no_greedy = 25;
@@ -426,12 +457,15 @@ static void *worker_fn(void *arg)
                 if (cur.R < wa->best.R) {
                     wa->best = cur; wa->best_add = zadd_cost(&cur);
                     pool[0] = cur; pool_n = 1;
+                    glock();
                     if (cur.R < G_BEST_R) {
                         G_BEST_R = cur.R;
-                        printf("    [SED %.2fs] NEW WORLD-RECORD CANDIDATE R=%d (adds=%d, max_c=%d)\n",
-                               (double)(clock() - wa->t0) / (double)CLOCKS_PER_SEC, cur.R, wa->best_add, wa->max_c);
+                        G_BEST = cur;
+                        printf("    [SED %.2fs] NEW RECORD CANDIDATE R=%d (adds=%d, max_c_used=%d)\n",
+                               (double)(clock() - wa->t0) / (double)CLOCKS_PER_SEC, cur.R, wa->best_add, scheme_max_coeff(&cur));
                         fflush(stdout);
                     }
+                    gunlock();
                     if (cur.R <= wa->target_r) { G_STOP = 1; break; }
                 } else if (cur.R == wa->best.R) {
                     if (pool_n < 32) pool[pool_n++] = cur; else pool[xorshift64(&rng) & 31] = cur;
@@ -458,28 +492,37 @@ static void *worker_fn(void *arg)
 
 int main(int argc, char **argv) {
     set_low_prio();
+#ifdef _WIN32
+    InitializeCriticalSection(&G_LOCK);
+#endif
     double max_sec = (argc > 1) ? atof(argv[1]) : 120.0;
+    const char *seed_path = (argc > 2) ? argv[2] : "sedenion_record.json";
+    int max_c = (argc > 3) ? atoi(argv[3]) : 1;
+    if (max_c < 1) max_c = 1;
+    if (max_c > 4) max_c = 4;
+    const char *out_path = (argc > 4) ? argv[4] : ((max_c == 1) ? "sedenion_record.json" : "sedenion_record_c2.json");
+
     int32_t T16[16][16][16];
     memset(T16, 0, sizeof(T16));
     for (int i = 0; i < 16; i++)
         for (int j = 0; j < 16; j++) { int k, s; cd_mul_basis(16, i, j, &k, &s); T16[i][j][k] += s; }
 
     SedScheme seed;
-    const char *seed_path = (argc > 2) ? argv[2] : "sedenion_record.json";
-    if (!load_seed_json(seed_path, &seed) || !zverify_sed(&seed, T16)) {
+    if (!load_seed_json(seed_path, &seed, max_c) || !zverify_sed(&seed, T16)) {
         fprintf(stderr, "Failed to load valid Sedenion seed from %s!\n", seed_path);
         return 1;
     }
     printf("================================================================================\n");
-    printf("AXIOM-FORGE SEDENION (16x16) PURE {-1,0,+1} RECORD HUNTER (4 low-prio thr, 0%% GPU)\n");
-    printf("Loaded verified seed R=%d (adds=%d) | Hunting below 100 for %.0fs...\n", seed.R, zadd_cost(&seed), max_sec);
+    printf("AXIOM-FORGE SEDENION (16x16) EXACT-Z (|c|<=%d) RECORD HUNTER (4 low-prio thr, 0%% GPU)\n", max_c);
+    printf("Loaded verified seed R=%d (adds=%d) | Hunting below 100 for %.0fs -> %s\n",
+           seed.R, zadd_cost(&seed), max_sec, out_path);
     printf("================================================================================\n");
     fflush(stdout);
 
-    G_STOP = 0; G_BEST_R = seed.R;
+    G_STOP = 0; G_BEST_R = seed.R; G_BEST = seed;
     WorkerArgs args[4]; clock_t t0 = clock();
     for (int t = 0; t < 4; t++) {
-        args[t].tid = t; args[t].start = seed; args[t].max_c = 1;
+        args[t].tid = t; args[t].start = seed; args[t].max_c = max_c;
         args[t].target_r = 80; args[t].max_sec = max_sec; args[t].t0 = t0;
     }
 #ifdef _WIN32
@@ -487,12 +530,13 @@ int main(int argc, char **argv) {
     for (int t = 0; t < 4; t++) th[t] = CreateThread(NULL, 0, worker_fn, &args[t], 0, NULL);
     WaitForMultipleObjects(4, th, TRUE, INFINITE);
     for (int t = 0; t < 4; t++) CloseHandle(th[t]);
+    DeleteCriticalSection(&G_LOCK);
 #else
     pthread_t th[4];
     for (int t = 0; t < 4; t++) pthread_create(&th[t], NULL, worker_fn, &args[t]);
     for (int t = 0; t < 4; t++) pthread_join(th[t], NULL);
 #endif
-    SedScheme best = args[0].best; int best_add = args[0].best_add; uint64_t flips = 0;
+    SedScheme best = G_BEST; int best_add = zadd_cost(&best); uint64_t flips = 0;
     for (int t = 0; t < 4; t++) {
         flips += args[t].flips;
         if (args[t].best.R < best.R || (args[t].best.R == best.R && args[t].best_add < best_add)) {
@@ -500,17 +544,18 @@ int main(int argc, char **argv) {
         }
     }
     int ok = zverify_sed(&best, T16);
-    printf("\n>>> FINAL SEDENION RESULT: R=%d (pure {-1,0,+1}, adds=%d) | verified=%s | %.2fM flips in %.2fs!\n",
-           best.R, best_add, ok ? "EXACT ALL 4,096 PASS" : "FAIL!", (double)flips / 1e6,
+    int used_c = scheme_max_coeff(&best);
+    printf("\n>>> FINAL SEDENION RESULT: R=%d (exact Z, |c|<=%d, adds=%d) | verified=%s | %.2fM flips in %.2fs!\n",
+           best.R, used_c, best_add, ok ? "EXACT ALL 4,096 PASS" : "FAIL!", (double)flips / 1e6,
            (double)(clock() - t0) / (double)CLOCKS_PER_SEC);
 
-    if (ok) {
-        FILE *f = fopen("sedenion_record.json", "w");
+    if (ok && (best.R < seed.R || best_add < zadd_cost(&seed) || strcmp(out_path, seed_path) != 0)) {
+        FILE *f = fopen(out_path, "w");
         if (f) {
             fprintf(f, "{\n  \"algebra\": \"Sedenion (16D Cayley-Dickson)\",\n");
-            fprintf(f, "  \"ring\": \"Z ({-1, 0, +1}, zero fractions, universal over all commutative rings)\",\n");
+            fprintf(f, "  \"ring\": \"Z (|c|<=%d, zero fractions, universal over all commutative rings)\",\n", used_c);
             fprintf(f, "  \"naive_rank\": 256,\n  \"cariow_2013_rank\": 122,\n");
-            fprintf(f, "  \"rank\": %d,\n  \"adds\": %d,\n  \"max_coeff\": 1,\n  \"terms\": [\n", best.R, best_add);
+            fprintf(f, "  \"rank\": %d,\n  \"adds\": %d,\n  \"max_coeff\": %d,\n  \"terms\": [\n", best.R, best_add, used_c);
             for (int r = 0; r < best.R; r++) {
                 fprintf(f, "    [%d, [", (int)best.sgn[r]);
                 for (int i = 0; i < 16; i++) fprintf(f, "%d%s", (int)best.u[r][i], (i < 15) ? "," : "");
@@ -522,7 +567,7 @@ int main(int argc, char **argv) {
             }
             fprintf(f, "  ]\n}\n");
             fclose(f);
-            printf("Saved verified Sedenion record to sedenion_record.json!\n");
+            printf("Saved verified Sedenion record to %s!\n", out_path);
         }
     }
     return 0;

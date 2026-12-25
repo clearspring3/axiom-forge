@@ -260,6 +260,10 @@ def main():
     import exp_sedenion_record_proof
     exp_sedenion_record_proof.prove_all()
 
+    # 26. Track B: Exact Dual Ball + AABB Certified Branch-and-Bound Attention (4 Z3 Real UNSAT Theorems)
+    import exp_bnb_attention_proof
+    exp_bnb_attention_proof.main()
+
 
 if __name__ == "__main__":
     main()

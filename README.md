@@ -469,6 +469,16 @@ gcc -O3 -march=native -mfma -mf16c bench_kquant_ax8_avx2.c -o bench_kquant_ax8_a
 python verify_compiled_c_vs_z3.py
 python exp_sedenion_record_proof.py
 gcc -O3 -march=native -mfma bench_sedenion_avx2.c -o bench_sedenion_avx2 -lm && ./bench_sedenion_avx2
+
+# 24. Track A: Bit-Sliced F_3 Flip-Graph Hunter (3.56M flips/s) + Exact p-adic Hensel Lifter (F_3 -> Q):
+gcc -O3 -march=native forge_f3_hunter.c -o forge_f3_hunter -lpthread
+./forge_f3_hunter mm333 5 f3_mm333.json 23 && python hensel_lift.py f3_mm333.json 18 mm333_q.json --support
+./forge_f3_hunter oct 25 f3_oct.json 20
+
+# 25. Track B: Z3-Certified Dual Ball+AABB Branch-and-Bound Attention + MAP-Elites Axiom-Evolve:
+python exp_bnb_attention_proof.py
+gcc -O3 -march=native -ffast-math -fno-finite-math-only exact_bnb_attention.c -o exact_bnb_attention -lm && ./exact_bnb_attention
+python axiom_evolve.py --generations 50
 ```
 
 ---
@@ -495,6 +505,8 @@ gcc -O3 -march=native -mfma bench_sedenion_avx2.c -o bench_sedenion_avx2 -lm && 
 * `forge_tensor.c` / `tensor_discoveries.json` / `exp_bilinear_tensor_proof.py` / `bench_bilinear_tensor_avx2.c` — Frontier B native desktop Kauers–Moosbauer flip-graph + plus-transition + beam engine over $\mathbb{F}_2$ (4 low-prio CPU threads, 0% GPU), rediscovering 9 known low-rank/optimal schemes from scratch (`<2,2,2>=7`, `<2,3,3>=15`, `<3,3,3>=23`, `<2,4,4>=26`, `<3,3,4>=29`, `<3,4,4>=40` vs Smirnov `38`, `GF(2^4)=9`, `GF(2^5)=13`, `GF(2^6)=15`), verified exact via bilinear tensor-coefficient identity + symbolic Z3 `BitVec` `UNSAT` ($d_a+d_b \le 20$), and benchmarked bit-exact at `1.08×–1.19×` on AVX2 `Mat512`.
 * `forge_tensor_z.c` / `tensor_z_discoveries.json` / `exp_bilinear_z_proof.py` / `bench_bilinear_z_avx2.c` — Frontier C native characteristic-0 signed-integer ($\mathbb{Z}$, pure $\{-1,0,+1\}$) bilinear search engine (4 low-prio CPU threads, 0% GPU), producing 14 ring-universal schemes from scratch (Zorn Split-Octonions `32 → 22` without `/2` + symbolic Z3 proof of $N(xy)=N(x)N(y)$, `Sym3×Sym3` `15`, `Skew4×Skew4` `22`, `Sym4×Sym4` `38`, `Sym3×Gen3` `18`, Winograd $F(2\times 2, 2\times 2)$ `9`, and general $\mathbb{Z}$ matmul `<2,2,2>=7`..`<2,4,4>=26`), verified via exact $\mathbb{Z}$ bilinear identity + symbolic Z3 `Int` `UNSAT` and benchmarked at `1.03×–1.62×` on AVX2+FMA3 `128×128` `FP64` blocks.
 * `exp_kquant_ax8_proof.py` / `bench_kquant_ax8_avx2.c` / `llama_cpp_kquant_ax8.patch` / `bench_llama_repack.cpp` — K-Quant `AX8` (`8×4`) lane-aligned AVX2 primitive for `Q4_K` & `Q6_K` (`0` extra weight bytes, 5 Z3 `BitVec` `UNSAT` theorems covering 6-bit scale bijection, `int16`/`int32` overflow freedom across `Q2_K`–`Q6_K`, and single-mask `0x30` `Q6_K` unpack), upstream-ready `llama.cpp` patch (`+683/-5` lines, 439/439 `test-backend-ops` tests passing), and real `ggml-cpu` `CPU_REPACK` benchmark (`1.55×–3.75×` kernels, `1.51×–2.75×` full 138.9 MB Llama-3-8B `Q4_K_M` layer).
+* `forge_f3_hunter.c` / `hensel_lift.py` / `f3_oct.json` / `f3_mm333.json` — **Track A (Axiom-Forge v2):** Bit-sliced 64-trit $\mathbb{F}_3$ flip-graph engine (`3.56M flips/s` on 4 low-priority threads, reaching 8D Octonion `R=25` over $\mathbb{F}_3$ in `4.95s` and `<3,3,3>` `R=23` in `0.58s`) paired with exact $p$-adic Hensel lifting ($\mathbb{F}_3 \to \mathbb{Z}/3^K \to \mathbb{Q}$ with Wang rational reconstruction & full `Fraction` verification; lifts `<3,3,3>` `R=23` to exact $\mathbb{Q}$ in `0.07s`). *(Note: over $\mathbb{F}_3$, Hamiltonian Octonions split via $-1 \equiv 1^2+1^2 \pmod 3$, so $\mathbb{F}_3$ Octonion schemes lift to $\mathbb{Q}_3$ / $\mathbb{Q}(\sqrt{-2})$ rather than $\mathbb{Q}$.)*
+* `exact_bnb_attention.c` / `exp_bnb_attention_proof.py` / `axiom_evolve.py` / `colab_axiom_evolve.ipynb` — **Track B:** Dual Cauchy-Schwarz Ball + AABB Certified Branch-and-Bound Softmax Attention (`4/4` theorems formally proved `UNSAT` over `z3.Real`; `12.8×–203.9×` speedup on synthetic clustered 128D KV caches at `8K–128K` context with `max_err <= 1.96e-5`, 100% adversarial needle recovery, and fail-safe exactness on white noise) + MAP-Elites evolutionary discovery harness (`axiom_evolve.py`) and ready-to-run Colab notebook (`colab_axiom_evolve.ipynb`).
 * `forge.c` / `verify.py` / `hillclimb.py` — Scalar x86-64/BMI2/`PCLMULQDQ` CEGIS superoptimizer with native `VirtualAlloc` JIT emitter and `RDTSCP` benchmarker.
 * `forge_avx2.c` / `verify_avx2_search.py` — Native 256-bit AVX2 SIMD CEGIS superoptimizer (evaluates 4×64b or 8×32b witnesses per hardware instruction).
 * `bench_ntt_e2e.c`, `bench_plonky3_nc.c`, `bench_avx2_ultimate.c`, `bench_inline.c`, `bench_avx2.c`, `bench_bitnet_gemv_v2.c` — Reproducible hardware verification and benchmark suites.
