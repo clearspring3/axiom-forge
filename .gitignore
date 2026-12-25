@@ -1,0 +1,10 @@
+*.exe
+*.o
+*.out
+task_*.txt
+vtask_*.txt
+__pycache__/
+*.pyc
+discoveries.json
+hillclimb_results.json
+avx2_discoveries.json
