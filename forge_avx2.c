@@ -64,12 +64,13 @@ static const int VOP_LAT[VOP_COUNT] = {
 };
 
 typedef struct {
-    uint8_t op;
-    uint8_t dst;
-    uint8_t a;
-    uint8_t b;
-    uint8_t c;   // 3rd reg for VPBLEND (mask)
-    uint8_t imm; // const idx for VCONST, shift amt for SLL/SRL/SRA
+    uint8_t  op;
+    uint8_t  dst;
+    uint8_t  a;
+    uint8_t  b;
+    uint8_t  c;    // 3rd reg for VPBLEND (mask)
+    uint8_t  imm;  // shift amt for SLL/SRL/SRA
+    uint64_t cval; // dynamic evolvable constant for VOP_CONST (CEGIS-Const!)
 } VInstr;
 
 typedef struct {
@@ -95,6 +96,7 @@ static int      G_allowed_list[VOP_COUNT];
 static int      G_n_allowed = 0;
 static int      G_has_seed = 0;
 static VProg    G_seed;
+static int      G_evolve_consts = 0; // if 1, VOP_CONST mutates arbitrary magic constants!
 
 static inline uint64_t rng_next(uint64_t *s) {
     uint64_t x = *s;
@@ -117,7 +119,10 @@ static inline __m256i eval_vprog_batch(const VProg *p, __m256i a0, __m256i a1) {
         __m256i va = v[in->a];
         __m256i vb = v[in->b];
         switch (in->op) {
-            case VOP_CONST:  v[in->dst] = G_vconsts[in->imm]; break;
+            case VOP_CONST:
+                v[in->dst] = (G_lane_bits == 64) ? _mm256_set1_epi64x((long long)in->cval)
+                                                 : _mm256_set1_epi32((int)(uint32_t)in->cval);
+                break;
             case VOP_ADDQ:   v[in->dst] = _mm256_add_epi64(va, vb); break;
             case VOP_SUBQ:   v[in->dst] = _mm256_sub_epi64(va, vb); break;
             case VOP_AND:    v[in->dst] = _mm256_and_si256(va, vb); break;
@@ -241,7 +246,17 @@ static VInstr rand_vinstr(uint64_t *rng) {
     in.b   = (uint8_t)(rng_next(rng) % NUM_VREGS);
     in.c   = (uint8_t)(rng_next(rng) % NUM_VREGS);
     if (in.op == VOP_CONST) {
-        in.imm = (uint8_t)(G_n_consts ? (rng_next(rng) % G_n_consts) : 0);
+        if (G_evolve_consts && (rng_next(rng) & 1)) {
+            uint64_t base = G_n_consts ? G_consts[rng_next(rng) % G_n_consts] : 0;
+            uint64_t mode = rng_next(rng) % 4;
+            if (mode == 0)      in.cval = base + (rng_next(rng) % 33) - 16;
+            else if (mode == 1) in.cval = base ^ (1ULL << (rng_next(rng) % G_lane_bits));
+            else if (mode == 2) in.cval = rng_next(rng) & ((G_lane_bits == 64) ? ~0ULL : 0xFFFFFFFFULL);
+            else                in.cval = (1ULL << (rng_next(rng) % G_lane_bits)) - (rng_next(rng) & 1);
+        } else {
+            in.cval = G_n_consts ? G_consts[rng_next(rng) % G_n_consts] : (rng_next(rng) & 0xFFFF);
+        }
+        in.imm = 0;
     } else if (G_lane_bits == 64) {
         static const uint8_t sh64[6] = { 1, 16, 31, 32, 48, 63 };
         in.imm = ((rng_next(rng) & 3) != 0) ? sh64[rng_next(rng) % 6] : (uint8_t)(rng_next(rng) & 63);
@@ -268,11 +283,23 @@ static void mutate_vprog(VProg *p, uint64_t *rng) {
         VInstr *in = &p->ins[pos];
         uint64_t f = rng_next(rng) % 5;
         if (f == 0) in->dst = (uint8_t)(rng_next(rng) % NUM_VREGS);
+        else if (in->op == VOP_CONST) {
+            if (G_evolve_consts && (rng_next(rng) % 4 != 0)) {
+                uint64_t m = rng_next(rng) % 5;
+                if (m == 0)      in->cval += (rng_next(rng) & 1) ? 1ULL : ~0ULL;
+                else if (m == 1) in->cval += (int64_t)((rng_next(rng) % 257) - 128);
+                else if (m == 2) in->cval ^= (1ULL << (rng_next(rng) % G_lane_bits));
+                else if (m == 3) in->cval = (1ULL << (rng_next(rng) % G_lane_bits)) - (rng_next(rng) & 1);
+                else             in->cval = rng_next(rng);
+                if (G_lane_bits == 32) in->cval &= 0xFFFFFFFFULL;
+            } else if (G_n_consts) {
+                in->cval = G_consts[rng_next(rng) % G_n_consts];
+            }
+        }
         else if (f == 1) in->a = (uint8_t)(rng_next(rng) % NUM_VREGS);
         else if (f == 2) in->b = (uint8_t)(rng_next(rng) % NUM_VREGS);
         else if (f == 3) in->c = (uint8_t)(rng_next(rng) % NUM_VREGS);
-        else in->imm = (in->op == VOP_CONST) ? (uint8_t)(rng_next(rng) % G_n_consts)
-                                             : (uint8_t)(rng_next(rng) & (G_lane_bits - 1));
+        else in->imm = (uint8_t)(rng_next(rng) & (G_lane_bits - 1));
     } else if (r < 86) {
         int pos = (int)(rng_next(rng) % p->len);
         p->ins[pos] = rand_vinstr(rng);
@@ -382,7 +409,7 @@ static int load_vtask(const char *path) {
     char line[512];
     uint64_t raw_a0[MAX_WITNESS], raw_a1[MAX_WITNESS];
     int nw = 0;
-    G_n_consts = 0; G_has_seed = 0; G_seed.len = 0; G_mod_p = 0;
+    G_n_consts = 0; G_has_seed = 0; G_seed.len = 0; G_mod_p = 0; G_evolve_consts = 0;
     memset(G_allowed, 0, sizeof(G_allowed)); G_n_allowed = 0;
 
     while (fgets(line, sizeof(line), f)) {
@@ -391,6 +418,7 @@ static int load_vtask(const char *path) {
         else if (strncmp(line, "NARGS ", 6) == 0) sscanf(line + 6, "%d", &G_n_args);
         else if (strncmp(line, "MAXLEN ", 7) == 0) { sscanf(line + 7, "%d", &G_max_len); if (G_max_len > MAX_VLEN) G_max_len = MAX_VLEN; }
         else if (strncmp(line, "MODP ", 5) == 0) { unsigned long long p = 0; sscanf(line + 5, "%llx", &p); G_mod_p = p; }
+        else if (strncmp(line, "EVOLVE_CONSTS ", 14) == 0) sscanf(line + 14, "%d", &G_evolve_consts);
         else if (strncmp(line, "CONST ", 6) == 0) {
             unsigned long long v = 0; sscanf(line + 6, "%llx", &v);
             if (G_n_consts < MAX_CONSTS) {
@@ -415,10 +443,11 @@ static int load_vtask(const char *path) {
             int oid = -1;
             for (int op = 0; op < VOP_COUNT; op++) if (strcmp(opn, VOP_NAME[op]) == 0) { oid = op; break; }
             if (oid >= 0 && G_seed.len < MAX_VLEN) {
-                VInstr in = { (uint8_t)oid, 0, 0, 0, 0, 0 };
+                VInstr in = { (uint8_t)oid, 0, 0, 0, 0, 0, 0 };
                 in.dst = (uint8_t)atoi(t1 + 1);
                 if (oid == VOP_CONST && nt >= 3) {
                     unsigned long long cv = 0; sscanf(t2, "%llx", &cv);
+                    in.cval = cv;
                     int ci = -1;
                     for (int k = 0; k < G_n_consts; k++) if (G_consts[k] == cv) { ci = k; break; }
                     if (ci < 0 && G_n_consts < MAX_CONSTS) {
@@ -470,7 +499,7 @@ static void print_vprog(const VProg *p) {
     for (int i = 0; i < p->len; i++) {
         const VInstr *in = &p->ins[i];
         if (in->op == VOP_CONST)
-            printf("VINS VCONST v%d 0x%016llx\n", in->dst, (unsigned long long)G_consts[in->imm]);
+            printf("VINS VCONST v%d 0x%016llx\n", in->dst, (unsigned long long)in->cval);
         else if (in->op == VOP_BLENDQ)
             printf("VINS VPBLEND v%d v%d v%d v%d\n", in->dst, in->a, in->b, in->c);
         else if (in->op == VOP_SLLQI || in->op == VOP_SRLQI || in->op == VOP_SLLDI || in->op == VOP_SRLDI || in->op == VOP_SRADI)
