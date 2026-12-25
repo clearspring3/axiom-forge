@@ -492,6 +492,7 @@ static int G_POOL_CAP = 200;
 static int G_LEVEL_R = 0;
 static int G_PATH_LIM = 300000;
 static int G_PLUS_LIM = 40000;
+static int G_USE_PLUS = 0;
 static int G_MAX_ATT = 600;
 static volatile int G_ATT = 0;
 static volatile int G_STOP_LVL = 0;
@@ -541,9 +542,8 @@ static void *beam_worker(void *arg)
             }
             my_flips++;
             if (drop < 0) {
-                if (!turbo_plus(ts, &rng)) break;
-                since_imp = 0;
-                continue;
+                if (G_USE_PLUS && turbo_plus(ts, &rng)) { since_imp = 0; continue; }
+                break;
             }
             if (ts->s.R < G_LEVEL_R) {
                 uint64_t sg = f3_sig(&ts->s);
@@ -561,7 +561,7 @@ static void *beam_worker(void *arg)
             }
             if (ts->s.R < cur_best) { cur_best = ts->s.R; since_imp = 0; }
             else since_imp++;
-            if (since_imp >= G_PLUS_LIM && ts->s.R <= G_LEVEL_R + 2) {
+            if (G_USE_PLUS && since_imp >= G_PLUS_LIM && ts->s.R <= G_LEVEL_R + 4) {
                 turbo_plus(ts, &rng);
                 since_imp = 0;
             }
@@ -640,17 +640,19 @@ int main(int argc, char **argv) {
     fflush(stdout);
 
     F3Scheme *best_pool = (F3Scheme *)malloc(MAX_POOL * sizeof(F3Scheme));
-    int best_pool_n = G_CUR_N;
-    memcpy(best_pool, G_CUR_POOL, (size_t)G_CUR_N * sizeof(F3Scheme));
     int best_r = G_CUR_POOL[0].R;
     for (int i = 0; i < G_CUR_N; i++) if (G_CUR_POOL[i].R < best_r) best_r = G_CUR_POOL[i].R;
+    int best_pool_n = 0;
+    for (int i = 0; i < G_CUR_N; i++) if (G_CUR_POOL[i].R == best_r) best_pool[best_pool_n++] = G_CUR_POOL[i];
 
     while (G_LEVEL_R > target_r && ((double)(clock() - G_T0) / CLOCKS_PER_SEC) < G_MAX_SEC) {
         G_NEXT_N = 0; G_ATT = 0; G_STOP_LVL = 0;
-        /* Adaptive attempt budget: fewer attempts at easy high ranks, more at tight low ranks! */
-        G_PATH_LIM = (G_LEVEL_R <= init.R) ? 400000 : 80000;
-        G_PLUS_LIM = (G_LEVEL_R <= init.R) ? 40000 : 15000;
-        G_MAX_ATT  = (G_LEVEL_R <= init.R) ? 4000 : 600;
+        /* Pure flip descent (no plus!) until we stall or reach frontier — matches flip-cpd's sparsity preservation! */
+        int near_frontier = (lift_k > 0 && G_LEVEL_R <= init.R);
+        G_USE_PLUS = near_frontier ? 1 : 0;
+        G_PATH_LIM = near_frontier ? 400000 : 80000;
+        G_PLUS_LIM = 25000;
+        G_MAX_ATT  = near_frontier ? 5000 : 1200;
 
 #ifdef _WIN32
         HANDLE th[4];
@@ -662,6 +664,21 @@ int main(int argc, char **argv) {
         for (int t = 0; t < 4; t++) pthread_create(&th[t], NULL, beam_worker, (void *)(uintptr_t)t);
         for (int t = 0; t < 4; t++) pthread_join(th[t], NULL);
 #endif
+        /* If pure-flip descent stalled (0 reductions), automatically retry this level with plus-transitions! */
+        if (G_NEXT_N == 0 && !G_USE_PLUS && ((double)(clock() - G_T0) / CLOCKS_PER_SEC) < G_MAX_SEC) {
+            printf("  [BEAM %.2fs] Pure-flip stalled at R=%d -> retrying with plus-transitions...\n",
+                   (double)(clock() - G_T0) / CLOCKS_PER_SEC, G_LEVEL_R);
+            fflush(stdout);
+            G_USE_PLUS = 1; G_ATT = 0; G_STOP_LVL = 0; G_PATH_LIM = 300000; G_PLUS_LIM = 30000; G_MAX_ATT = 2500;
+#ifdef _WIN32
+            for (int t = 0; t < 4; t++) th[t] = CreateThread(NULL, 0, beam_worker, (LPVOID)(uintptr_t)t, 0, NULL);
+            WaitForMultipleObjects(4, th, TRUE, INFINITE);
+            for (int t = 0; t < 4; t++) CloseHandle(th[t]);
+#else
+            for (int t = 0; t < 4; t++) pthread_create(&th[t], NULL, beam_worker, (void *)(uintptr_t)t);
+            for (int t = 0; t < 4; t++) pthread_join(th[t], NULL);
+#endif
+        }
         if (G_NEXT_N == 0) {
             printf("  [BEAM %.2fs] Level R=%d -> no reduction after %d attempts. Stopping.\n",
                    (double)(clock() - G_T0) / CLOCKS_PER_SEC, G_LEVEL_R, G_ATT);
