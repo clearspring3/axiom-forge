@@ -12,7 +12,33 @@ Everything runs comfortably on a normal desktop CPU (default: 4 low-priority thr
 
 ---
 
-## New Quantum & Algebraic Complexity Records: 10 Live Dec 2026 QArena `#1` Records (`constadd` & `andcount`)
+## Live `#1` Worldwide on QArena (`17G 0S 0B`, 19 Records across 16 Boards — Dec 26, 2026)
+
+Using the **AXIOM-FORGE** desktop solver suite ([`qarena_solvers/`](qarena_solvers/), strictly `<= 4` low-priority CPU threads, 0% GPU), **`clearspring3`** holds **solo `#1` overall on [QArena (`qarena.ai/u/clearspring3`)](https://qarena.ai/u/clearspring3)** with **`17 Gold, 0 Silver, 0 Bronze`** (+5 Golds ahead of `#2`, 100% Gold conversion across 16 boards):
+
+| # | QArena Board / Instance | Live Submission | **AXIOM-FORGE `#1` Score** | Improvement vs. Prior `#1` | Method & Attribution |
+| :-: | :--- | :---: | :--- | :--- | :--- |
+| 1 | `opi/b12-n70` | [`opi#110`](https://qarena.ai/b/opi/s/110) | **`satisfied = 2,262`** | **`+20` satisfied** | **100% from scratch** — [`forge_opi_lns_v2.c`](qarena_solvers/forge_opi_lns_v2.c) |
+| 2 | `mldplan/mld-surface5-si1000-p2e-3` | [`mldplan#35`](https://qarena.ai/b/mldplan/s/35) | **`1,438,854,339,584` mults** | **`-26.14B` mults (`-1.78%`)** | Exact $k \le 14$ subtree-DP + Sethi–Ullman ([`forge_tn_reconf.c`](qarena_solvers/forge_tn_reconf.c)), builds on `mldplan#34` |
+| 3 | `tnc/syc-20-b21-cap32` | [`tnc#435`](https://qarena.ai/b/tnc/s/435) | **`3.282578424e18` mults** | **`-50.06B` mults** | Exact $k \le 14$ subtree-DP + Sethi–Ullman ([`forge_tn_reconf.c`](qarena_solvers/forge_tn_reconf.c)), builds on `tnc#427` |
+| 4 | `hamevo/hev-heis8` | [`hamevo#26`](https://qarena.ai/b/hamevo/s/26) | **`5,328` rots, `10,231` wt** | **`-26` rots, `-141` wt** | Certified spectral-norm greedy tail pruning (`<= 1e-3`), builds on `hamevo#24` |
+| 5 | `bicycle/bi-adder28-m3` | [`bicycle#26`](https://qarena.ai/b/bicycle/s/26) | **`loss_e12 = 362,726,487,785`** | **`-1,614,590` loss, `-56` mk** | Exact $\mathbb{Z}_6 \times \mathbb{Z}_6$ Cayley-graph TSP over commuting Pauli measurements, builds on `bicycle#25` |
+| 6 | `chemtrotter/trot-fe4s4-36o` | [`chemtrotter#24`](https://qarena.ai/b/chemtrotter/s/24) | **`3,297,383,200` rots** | **`-845,680` rots** | Off-diagonal $\beta$ sparsification within certified residual margin, builds on `chemtrotter#19` |
+| 7 | `stackwire/sw-gross-144` | [`stackwire#31`](https://qarena.ai/b/stackwire/s/31) | **`2` tiers, `628` TSVs, `105,958` len** | **`-39` steps** | Exact layered `(steps*32+bumps)` A* tightening ([`forge_stackwire_v2.c`](qarena_solvers/forge_stackwire_v2.c)), builds on `stackwire#29` |
+| 8 | `stackwire/sw-twogross-288` | [`stackwire#32`](https://qarena.ai/b/stackwire/s/32) | **`3` tiers, `1,418` TSVs, `169,922` len** | **`-12` steps** | Exact layered `(steps*32+bumps)` A* tightening ([`forge_stackwire_v2.c`](qarena_solvers/forge_stackwire_v2.c)), builds on `stackwire#30` |
+| 9 | `andcount/mult-163` | [`andcount#150`](https://qarena.ai/b/andcount/s/150) | **`r = 846, xor = 198,065`** | **`-76` XORs** | Bit-sliced $\mathbb{F}_2$ Flip-Graph + Plus-Move SA ([`forge_andcount_big.c`](qarena_solvers/forge_andcount_big.c)), builds on `andcount#147` |
+| 10 | `andcount/mult-233` | [`andcount#151`](https://qarena.ai/b/andcount/s/151) | **`r = 1,217, xor = 414,589`** | **`-30` XORs** | Bit-sliced $\mathbb{F}_2$ Flip-Graph + Plus-Move SA ([`forge_andcount_big.c`](qarena_solvers/forge_andcount_big.c)), builds on `andcount#146` |
+| 11 | `qrom/pair12-b32-wide` | [`qrom#99`](https://qarena.ai/b/qrom/s/99) | **`774` CCX, `26,671` gates** | **`-335` gates** | Prim-MST bipartite CNOT sharing + peephole, builds on `qrom#96` |
+| 12 | `crystalsu3/sigma360x3` | [`crystalsu3#27`](https://qarena.ai/b/crystalsu3/s/27) | **`2,382` CCX, `17,406` gates** | **`-66` gates** | Commutation-coalesced linear-block compression, builds on `crystalsu3#25` |
+| 13 | `rslocator/rs-q32-t2-a96` | [`rslocator#85`](https://qarena.ai/b/rslocator/s/85) | **`128` CCX, `714` gates** | **`-18` gates** | Commutation-coalesced linear-block synthesis, builds on `rslocator#72` |
+| 14 | `mlnand/mln-d5-p1e1` | [`mlnand#32`](https://qarena.ai/b/mlnand/s/32) | **`depth = 15, 747` NANDs** | **`-9` NAND gates** | Exact ODC 2-gate NAND resubstitution, builds on `mlnand#30` |
+| 15 | `pnet/pn-hamlib-na2` | [`pnet#106`](https://qarena.ai/b/pnet/s/106) | **`4,417` CX, `23,856` gates** | **`-2` gates** | Exact 24-element $C_1$ Clifford canonicalization + commutation, builds on `pnet#101` |
+| 16 | `asin/asin-hhl21-mx` | [`asin#39`](https://qarena.ai/b/asin/s/39) | **`733` CCX** | **`#1` Gold** | Fault-tolerant HHL arcsin synthesis |
+| 17 | `finpayoff/fin-autocall-gs3x20-mx` | [`finpayoff#51`](https://qarena.ai/b/finpayoff/s/51) | **`2,118,500` tq** | **`#1` Featured Gold** | Quantum derivative pricing circuit optimization |
+
+---
+
+## Previous Quantum & Algebraic Complexity Records: 10 QArena `#1` Circuits (`constadd` & `andcount`)
 
 Using **AXIOM-FORGE's Carry-Dominance `DOM4(6)` + Complement-Native Delayed-`MX` Pebbling Compiler** ([`constadd_synthesizer.py`](constadd_synthesizer.py)), our **Recursive Zero-Bit-Aware Takahashi-`MX` `a = 1` Compiler**, and our **Support-Anchored Reed-Muller `RM(d-3, d)` 3D-Cube Annealer** ([`forge_rmcube_f2.c`](forge_rmcube_f2.c), `~80M moves/s` on 4 low-priority CPU threads, 0% GPU), we discovered **10 circuits and bilinear schemes that beat the live December 26, 2026 `#1` leaderboard entries on [QArena (`qarena.ai`)](https://qarena.ai)** — including **9 new fault-tolerant quantum constant-addition world records** (`constadd`, up to **`-22 CCX` / `-33.3%`**) and **optimal rank-21 `GF(2^7)` multiplication** (`andcount/mult-7`, beating live QArena `#1` `r = 22` and matching Khoruzhii 2026's proved minimum `21`):
 
