@@ -268,6 +268,10 @@ def main():
     import exp_structured_fmm_records_proof
     exp_structured_fmm_records_proof.prove_all()
 
+    # 28. AES S-Box & Inverse S-Box Pareto World Records (124/d15, 118/d16, 111/d18, Inv 109/d20/ad4 — Z3 UNSAT + FIPS-197)
+    import exp_aes_sbox_records_proof
+    exp_aes_sbox_records_proof.prove_all()
+
 
 if __name__ == "__main__":
     main()

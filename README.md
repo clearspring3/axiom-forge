@@ -12,6 +12,22 @@ Everything runs comfortably on a normal desktop CPU (default: 4 low-priority thr
 
 ---
 
+## New Cryptographic Circuit World Records: AES S-Box & Inverse S-Box (`{AND, XOR, XNOR}`)
+
+Using **AXIOM-FORGE ODC-WINDOW ([`forge_odc_window.c`](forge_odc_window.c))** — a pure-C 256-bit Observability Don't-Care (ODC) convex-window re-synthesizer with free-wire borrowing and deep neutral-manifold plateau walks (`~16,000` convex windows/sec on 4 low-priority desktop CPU threads, 0% GPU) — we established **four new Pareto-frontier world records** for the FIPS-197 AES S-Box and Inverse S-Box in the standard `{AND, XOR, XNOR}` gate model, improving directly on both **NIST's [`usnistgov/Circuits`](https://github.com/usnistgov/Circuits)** collection and **Swapnil Jain's October 2026 Lean-4-verified preprints ([`Swapnil-jain/gf2m-circuits`](https://github.com/Swapnil-jain/gf2m-circuits))**:
+
+| AES Circuit | Prior Best (Source) | **AXIOM-FORGE ODC-WINDOW** | Gate Breakdown | Improvement | Formal Proof |
+| :--- | :--- | :---: | :---: | :--- | :---: |
+| **AES S-Box (`depth ≤ 15`)** | `125` gates, `d=15`, `ad=4` (**NIST `usnistgov/Circuits`**; unbroken in Jain 2026) | **`124` gates, `d=15`, `ad=4`** | `34 AND, 85 XOR, 5 XNOR` | **`-1` gate below NIST official depth-15 record** | Z3 `UNSAT` + 256/256 + `verify_sbox.py` |
+| **AES S-Box (`depth ≤ 16`)** | `121` gates, `d=16`, `ad=4` (**Jain Oct 2026**; prior CMT/Boyar–Peralta `125`) | **`118` gates, `d=16`, `ad=4`** | `34 AND, 80 XOR, 4 XNOR` | **`-3` gates below Jain 2026 (`-7` below Boyar–Peralta)** | Z3 `UNSAT` + 256/256 + `verify_sbox.py` |
+| **AES S-Box (`depth ≤ 18`)** | `112` gates, `d=18`, `ad=4` (**Jain Oct 2026**; also `112/20`, `111/21`) | **`111` gates, `d=18`, `ad=4`** | `34 AND, 74 XOR, 3 XNOR` | **`-1` gate at `d=18` (strictly dominates `112/18`, `112/20`, `111/21`)** | Z3 `UNSAT` + 256/256 + `verify_sbox.py` |
+| **AES Inverse S-Box (`109`-gate SOTA)** | `109` gates, `d=30`, `ad=6` (**Jain Oct 2026**; prior `ad=4` SOTA `Sinv`: `121`g, `d=21`) | **`109` gates, `d=20`, `ad=4`** | `34 AND, 68 XOR, 7 XNOR` | **`-10` depth (`30→20`), `-2` AND-depth (`6→4`, `-12` gates vs prior `ad=4` record `121`)** | Z3 `UNSAT` + 256/256 + `verify_sbox.py` |
+
+* **Why 256-bit ODC Re-Synthesis unlocked these records:** Over 56–63 gates inside existing SOTA AES S-box circuits have non-zero Observability Don't-Care masks (up to `120 / 256` don't-care inputs!). Prior exact window re-synthesizers required exact wire-level truth-table equality (`new_val == old_val`), missing rewrites that preserve all 8 final S-box outputs under `((new_val ^ old_val) & care) == 0` — including cross-type `XOR → AND` rewrites that collapsed the `109`-gate Inverse S-Box from `depth = 30, AND-depth = 6` down to `depth = 20, AND-depth = 4`.
+* **Drop-in circuits & independent verification:** All four circuits are published in both `.json` and `.txt` format in [`records/`](records/) (`aes-sbox-g124-d15-ad4`, `aes-sbox-g118-d16-ad4`, `aes-sbox-g111-d18-ad4`, `aes-invsbox-g109-d20-ad4`) and independently verified from scratch (FIPS-197 $GF(2^8)$ inversion + affine map + Z3 `BitVec(8)` `UNSAT`) via `python exp_aes_sbox_records_proof.py` (wired into `prove_all_records.py` and GitHub Actions CI). All four also pass `Swapnil-jain/gf2m-circuits`'s official `verify_sbox.py` (`exhaustive+symbolic=PASS`, 0 must-fail controls).
+
+---
+
 ## New Mathematical Records: Structured Matrix Multiplication (`n = 5`, `n = 6`, & `n = 7`) over Exact $\mathbb{Z}$ / $\mathbb{Z}[1/2]$ / $\mathbb{Q}$
 
 Using **AXIOM-FORGE v3 ([`forge_f3_beam.c`](forge_f3_beam.c) + [`hensel_lift.py`](hensel_lift.py))** — our $O(1)$-per-flip bit-sliced $\mathbb{F}_3$ and $\mathbb{F}_2$ beam search engines (`18–43M flips/s` on 4 low-priority CPU threads, 0% GPU) combined with **`(n-1)+1` Border-Lifted Seeding** and **Warm-Cloud Saddle Tunneling** — we discovered **eight** exact non-commutative bilinear algorithms extending and improving on Table 9 of Khoruzhii, Gelß, and Pokutta ([arXiv:2511.10786](https://arxiv.org/abs/2511.10786), Nov 2025) and subsequent community improvements in [`khoruzhii/flip-cpd`](https://github.com/khoruzhii/flip-cpd/issues):
