@@ -272,6 +272,10 @@ def main():
     import exp_aes_sbox_records_proof
     exp_aes_sbox_records_proof.prove_all()
 
+    # 29. QArena Live Dec 2026 #1 Records: 9 constadd World Records + andcount/mult-7 GF(2^7) r=21 (100% Exhaustive Proof)
+    import exp_qarena_records_proof
+    exp_qarena_records_proof.prove_all()
+
 
 if __name__ == "__main__":
     main()

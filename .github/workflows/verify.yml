@@ -122,6 +122,8 @@ jobs:
 
             gcc -O3 -march=native -Wall -Wextra -Werror forge_dual8.c -o forge_dual8 -lpthread
             gcc -O3 -march=native -Wall -Wextra -Werror forge_top8.c -o forge_top8 -lpthread
+            gcc -O3 -march=native -Wall -Wextra -Werror forge_rmcube_f2.c -o forge_rmcube_f2 -lpthread -lm
+            ./forge_rmcube_f2 gf_6 2 /tmp/ci_gf6.json 15
 
             if grep -q vpclmulqdq /proc/cpuinfo; then
               echo "--- Zero-CLMUL vs VPCLMULQDQ (Binary Extension Fields) ---"
