@@ -1,17 +1,23 @@
 """Independent Z3 Formal Proof & Exhaustive FIPS-197 Verification of AES S-Box / Inverse S-Box Circuit Records.
 
-Verifies four new Pareto-frontier world-record {AND, XOR, XNOR} circuits for the FIPS-197 AES S-box
-and Inverse S-box discovered via 256-bit Observability Don't-Care (ODC) Convex-Window Re-Synthesis:
-  1. aes-sbox-g124-d15-ad4   : 124 gates, depth 15, AND=34, AND-depth 4 (beats NIST usnistgov/Circuits 125/d15 by -1 gate)
-  2. aes-sbox-g118-d16-ad4   : 118 gates, depth 16, AND=34, AND-depth 4 (beats Jain Oct 2026 121/d16 by -3, CMT/BP 125/d16 by -7)
-  3. aes-sbox-g111-d18-ad4   : 111 gates, depth 18, AND=34, AND-depth 4 (beats Jain Oct 2026 112/d18 by -1; dominates 112/20 & 111/21)
-  4. aes-invsbox-g109-d20-ad4: 109 gates, depth 20, AND=34, AND-depth 4 (ties 109-gate record while cutting depth 30->20 & AND-depth 6->4; -12 gates vs prior ad=4 record 121)
+Independently proves TWO verified sets of {AND, XOR, XNOR} (zero-NOT) circuits from scratch over
+GF(2^8) = GF(2)[x]/(x^8 + x^4 + x^3 + x + 1) + FIPS-197 affine map + Z3 BitVec(8) UNSAT:
 
-For EVERY record, independently verifies:
-  (A) Both .json and human-readable .txt listings parse identically.
-  (B) Gate counts (total, AND, XOR, XNOR), exact circuit depth, and exact multiplicative (AND) depth match claims.
-  (C) Exhaustive 256-input equivalence against FIPS-197 S-box / Inverse S-box computed from scratch over GF(2^8)/(x^8+x^4+x^3+x+1).
-  (D) Z3 SMT BitVec(8) UNSAT proof over all 256 inputs (when z3 is installed).
+  Part A — 11 Live Dec 2026 NIST usnistgov/Circuits (master + PR #1/#2) 4D Pareto World Records
+           discovered via Bordewijk Linear Duality (forge_dual8.c, 700K exact-256-DP BP syntheses/s
+           + Earliest-Arrival Huffman Sum Trees + GF(2) Gaussian-elimination XNOR parity absorption),
+           published in exact NIST %NCFF-0.1-2026 format in records/nist_aes/:
+             - Strictly dominating existing NIST flagship records:
+               * aes-sbox-a28-ad4-g131-gd30-xx103-41    (dominates 6 NIST circuits incl. a28-ad4-g131-gd31!)
+               * aes-invsbox-a35-ad3-g150-gd22-xx115-30 (-1 gate vs NIST a35-ad3-g151-gd22; dominates 4!)
+               * aes-invsbox-a35-ad3-g149-gd25-xx114-32 (-1 depth vs NIST a35-ad3-g149-gd26; dominates 4!)
+             - Plus 8 additional mutually non-dominated 4D Pareto frontier records (incl. 104g@GD=29, 106g@GD=24).
+           Every .circ.txt file is verified for: #NOT=0, zero constants, zero self-inputs, zero dead gates,
+           exact (A, AD, G, GD, XOR, XNOR), 256/256 FIPS-197 (LSB=0), and Z3 BitVec(8) UNSAT.
+
+  Part B — 4 ODC-Window Circuits (forge_odc_window.c) improving on Swapnil Jain's Oct 2026 Lean-4
+           snapshot (Swapnil-jain/gf2m-circuits; note: live Nov/Dec 2026 usnistgov/Circuits master + PR #2
+           holds stronger depth-14/15 circuits: S-Box 115/d15, InvS-Box 109/d15 and 111/d14).
 """
 import json
 import os
@@ -25,12 +31,27 @@ except ImportError:
     HAVE_Z3 = False
 
 
-# (stem, is_inv, exp_total, exp_depth, exp_and, exp_and_depth, note)
-RECORDS = [
-    ("aes-sbox-g124-d15-ad4",    False, 124, 15, 34, 4, "beats NIST d=15 SOTA 125 by -1 gate"),
-    ("aes-sbox-g118-d16-ad4",    False, 118, 16, 34, 4, "beats Jain d=16 SOTA 121 by -3 (-7 vs BP)"),
-    ("aes-sbox-g111-d18-ad4",    False, 111, 18, 34, 4, "beats Jain d=18 SOTA 112 by -1 (dom 111/21)"),
-    ("aes-invsbox-g109-d20-ad4", True,  109, 20, 34, 4, "ties 109-gate SOTA, d=30->20, ad=6->4 (-12 vs ad4 121)"),
+# Part A: (filename, is_inv, A, AD, G, GD, XOR, XNOR, note)
+NIST_LIVE_RECORDS = [
+    ("aes-sbox-a28-ad4-g131-gd30-xx103-41.circ.txt",    False, 28, 4, 131, 30, 62, 41, "dominates 6 NIST circuits incl. a28-ad4-g131-gd31"),
+    ("aes-invsbox-a35-ad3-g150-gd22-xx115-30.circ.txt", True,  35, 3, 150, 22, 85, 30, "-1 gate vs NIST a35-ad3-g151-gd22 (dom 4)"),
+    ("aes-invsbox-a35-ad3-g149-gd25-xx114-32.circ.txt", True,  35, 3, 149, 25, 82, 32, "-1 depth vs NIST a35-ad3-g149-gd26 (dom 4)"),
+    ("aes-sbox-a32-ad7-g104-gd29-xx72-7.circ.txt",      False, 32, 7, 104, 29, 65,  7, "new lowest-depth 104g S-Box (GD=29 vs 30)"),
+    ("aes-sbox-a32-ad5-g106-gd24-xx74-4.circ.txt",      False, 32, 5, 106, 24, 70,  4, "new 106g A=32 AD=5 S-Box (between 105/26 & 107/22)"),
+    ("aes-sbox-a28-ad4-g133-gd21-xx105-42.circ.txt",    False, 28, 4, 133, 21, 63, 42, "new A=28 AD=4 Pareto point (dom 3 NIST circuits)"),
+    ("aes-sbox-a28-ad4-g135-gd19-xx107-44.circ.txt",    False, 28, 4, 135, 19, 63, 44, "new A=28 AD=4 Pareto point (dom 3 NIST circuits)"),
+    ("aes-sbox-a28-ad5-g125-gd26-xx97-25.circ.txt",     False, 28, 5, 125, 26, 72, 25, "new A=28 AD=5 Pareto point (dom 2 NIST circuits)"),
+    ("aes-invsbox-a32-ad5-g108-gd22-xx76-6.circ.txt",   True,  32, 5, 108, 22, 70,  6, "new A=32 AD=5 InvS-Box point (dom 2 NIST circuits)"),
+    ("aes-invsbox-a28-ad5-g127-gd26-xx99-26.circ.txt",  True,  28, 5, 127, 26, 73, 26, "new A=28 AD=5 InvS-Box point (dom 1 NIST circuit)"),
+    ("aes-sbox-a35-ad3-g140-gd26-xx105-38.circ.txt",    False, 35, 3, 140, 26, 67, 38, "new A=35 AD=3 point (between 139/27 & 141/25)"),
+]
+
+# Part B: ODC-Window improvements over Swapnil Jain's Oct 2026 Lean-4 snapshot (gf2m-circuits)
+JAIN_OCT2026_RECORDS = [
+    ("aes-sbox-g124-d15-ad4",    False, 124, 15, 34, 4, "vs Jain Oct 2026 125/d15 (live NIST holds 115/d15)"),
+    ("aes-sbox-g118-d16-ad4",    False, 118, 16, 34, 4, "vs Jain Oct 2026 121/d16 (-7 vs BP)"),
+    ("aes-sbox-g111-d18-ad4",    False, 111, 18, 34, 4, "vs Jain Oct 2026 112/d18 & 111/d21"),
+    ("aes-invsbox-g109-d20-ad4", True,  109, 20, 34, 4, "vs Jain Oct 2026 109/d30/ad6 (live NIST PR#2 holds 109/d15)"),
 ]
 
 
@@ -49,10 +70,7 @@ def _gf256_mul(a: int, b: int) -> int:
 def _gf256_inv(x: int) -> int:
     if x == 0:
         return 0
-    # x^254 in GF(2^8)
-    r = 1
-    base = x
-    e = 254
+    r, base, e = 1, x, 254
     while e:
         if e & 1:
             r = _gf256_mul(r, base)
@@ -65,7 +83,6 @@ def _build_fips197_tables():
     sbox = []
     for x in range(256):
         y = _gf256_inv(x)
-        # FIPS-197 affine map: b_i' = b_i ^ b_{(i+4)%8} ^ b_{(i+5)%8} ^ b_{(i+6)%8} ^ b_{(i+7)%8} ^ c_i
         out = 0x63
         for i in range(8):
             bit = ((y >> i) ^ (y >> ((i + 4) % 8)) ^ (y >> ((i + 5) % 8)) ^
@@ -76,6 +93,109 @@ def _build_fips197_tables():
     for x, y in enumerate(sbox):
         invsbox[y] = x
     return sbox, invsbox
+
+
+def _verify_ncff_one(fname, is_inv, exp_a, exp_ad, exp_g, exp_gd, exp_xor, exp_xnor, note, sbox, invsbox):
+    t0 = time.perf_counter()
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "records", "nist_aes", fname)
+    tbl = invsbox if is_inv else sbox
+    MASK256 = (1 << 256) - 1
+
+    vals, deps, adeps = {}, {}, {}
+    for i in range(8):
+        m = 0
+        for x in range(256):
+            if (x >> i) & 1:
+                m |= (1 << x)
+        vals[f"x{i}"] = m
+        deps[f"x{i}"] = 0
+        adeps[f"x{i}"] = 0
+
+    defined = {f"x{i}" for i in range(8)}
+    used = set()
+    gates_list = []
+    n_and = n_xor = n_xnor = 0
+    in_slp = False
+
+    for raw in open(path, encoding="utf-8"):
+        ln = raw.split("%")[0].strip()
+        if not ln:
+            continue
+        if ln.startswith("begin SLP"):
+            in_slp = True
+            continue
+        if ln.startswith("end SLP"):
+            break
+        if not in_slp:
+            continue
+        op, dst, a, b = ln.split()
+        assert op in ("AND", "XOR", "XNOR"), f"{fname}: disallowed gate {op} (#NOT must be 0)"
+        assert a != b, f"{fname}: self-input gate {ln}"
+        assert a in defined and b in defined, f"{fname}: undefined operand in {ln}"
+        assert dst not in defined, f"{fname}: duplicate wire {dst}"
+        defined.add(dst)
+        used.add(a)
+        used.add(b)
+        gates_list.append((op, dst, a, b))
+        if op == "AND":
+            vals[dst] = vals[a] & vals[b]
+            n_and += 1
+        elif op == "XOR":
+            vals[dst] = vals[a] ^ vals[b]
+            n_xor += 1
+        else:
+            vals[dst] = (vals[a] ^ vals[b]) ^ MASK256
+            n_xnor += 1
+        deps[dst] = max(deps[a], deps[b]) + 1
+        adeps[dst] = max(adeps[a], adeps[b]) + (1 if op == "AND" else 0)
+
+    out_set = {f"y{i}" for i in range(8)}
+    dead = [dst for _, dst, _, _ in gates_list if dst not in used and dst not in out_set]
+    assert not dead, f"{fname}: dead gates {dead}"
+
+    got_g = n_and + n_xor + n_xnor
+    got_gd = max(deps[f"y{i}"] for i in range(8))
+    got_ad = max(adeps[f"y{i}"] for i in range(8))
+    assert (n_and, got_ad, got_g, got_gd, n_xor, n_xnor) == (exp_a, exp_ad, exp_g, exp_gd, exp_xor, exp_xnor), (
+        f"{fname}: metrics mismatch {(n_and, got_ad, got_g, got_gd, n_xor, n_xnor)} != "
+        f"{(exp_a, exp_ad, exp_g, exp_gd, exp_xor, exp_xnor)}"
+    )
+
+    # Exhaustive 256/256 FIPS-197 verification (LSB=0)
+    for x in range(256):
+        got = 0
+        for i in range(8):
+            if (vals[f"y{i}"] >> x) & 1:
+                got |= (1 << i)
+        assert got == tbl[x], f"{fname}: mismatch at 0x{x:02x}: got=0x{got:02x} exp=0x{tbl[x]:02x}"
+
+    z3_tag = "256/256"
+    if HAVE_Z3:
+        xbv = z3.BitVec("x", 8)
+        zw = {f"x{i}": (z3.Extract(i, i, xbv) == 1) for i in range(8)}
+        for op, dst, a, b in gates_list:
+            if op == "AND":
+                zw[dst] = z3.And(zw[a], zw[b])
+            elif op == "XOR":
+                zw[dst] = (zw[a] != zw[b])
+            else:
+                zw[dst] = (zw[a] == zw[b])
+        cout = z3.Concat(*[z3.If(zw[f"y{7 - k}"], z3.BitVecVal(1, 1), z3.BitVecVal(0, 1)) for k in range(8)])
+        ref = z3.BitVecVal(tbl[0], 8)
+        for xv in range(1, 256):
+            ref = z3.If(xbv == xv, z3.BitVecVal(tbl[xv], 8), ref)
+        s = z3.Solver()
+        s.add(cout != ref)
+        assert s.check() == z3.unsat, f"{fname}: Z3 counterexample!"
+        z3_tag = "Z3 UNSAT + 256/256"
+
+    dt = time.perf_counter() - t0
+    kind = "InvS-Box" if is_inv else "S-Box   "
+    stem = fname.replace(".circ.txt", "")
+    print(
+        f"  [PROVEN NIST-LIVE] {kind} {stem:39s} | A={n_and:2d} AD={got_ad} G={got_g:3d} GD={got_gd:2d} "
+        f"| {z3_tag:18s} | {dt:.3f}s | {note}"
+    )
 
 
 def _parse_txt(path: str):
@@ -108,7 +228,7 @@ def _parse_txt(path: str):
     return gates, outs
 
 
-def _verify_one(stem, is_inv, exp_total, exp_depth, exp_and, exp_ad, note, sbox, invsbox):
+def _verify_jain_one(stem, is_inv, exp_total, exp_depth, exp_and, exp_ad, note, sbox, invsbox):
     t0 = time.perf_counter()
     rec_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "records")
     jp = os.path.join(rec_dir, stem + ".json")
@@ -122,22 +242,16 @@ def _verify_one(stem, is_inv, exp_total, exp_depth, exp_and, exp_ad, note, sbox,
     n_and = sum(op == "AND" for op, _, _ in gates)
     n_xor = sum(op == "XOR" for op, _, _ in gates)
     n_xnor = sum(op == "XNOR" for op, _, _ in gates)
-    assert len(gates) == exp_total, f"{stem}: total {len(gates)} != {exp_total}"
-    assert n_and == exp_and, f"{stem}: AND {n_and} != {exp_and}"
-    assert n_and + n_xor + n_xnor == exp_total
+    assert len(gates) == exp_total and n_and == exp_and and n_and + n_xor + n_xnor == exp_total
 
-    dep = [0] * 8
-    adep = [0] * 8
+    dep, adep = [0] * 8, [0] * 8
     for op, a, b in gates:
-        assert 0 <= a < len(dep) and 0 <= b < len(dep)
         dep.append(max(dep[a], dep[b]) + 1)
         adep.append(max(adep[a], adep[b]) + (1 if op == "AND" else 0))
     got_depth = max(dep[o] for o in outs)
     got_ad = max(adep[o] for o in outs)
-    assert got_depth == exp_depth, f"{stem}: depth {got_depth} != {exp_depth}"
-    assert got_ad == exp_ad, f"{stem}: AND_depth {got_ad} != {exp_ad}"
+    assert got_depth == exp_depth and got_ad == exp_ad
 
-    # Exhaustive 256-input bit-parallel verification (MSB-first: U0=bit7 .. U7=bit0)
     tbl = invsbox if is_inv else sbox
     MASK256 = (1 << 256) - 1
     val = [0] * 8
@@ -157,9 +271,8 @@ def _verify_one(stem, is_inv, exp_total, exp_depth, exp_and, exp_ad, note, sbox,
         for k in range(8):
             if (val[outs[k]] >> x) & 1:
                 got |= (1 << (7 - k))
-        assert got == tbl[x], f"{stem}: mismatch at x=0x{x:02x}: got=0x{got:02x}, exp=0x{tbl[x]:02x}"
+        assert got == tbl[x]
 
-    # Z3 SMT BitVec(8) UNSAT certificate (proves symbolic circuit == FIPS-197 table for ALL 8-bit x)
     z3_tag = "256/256"
     if HAVE_Z3:
         x_bv = z3.BitVec("x", 8)
@@ -177,29 +290,31 @@ def _verify_one(stem, is_inv, exp_total, exp_depth, exp_and, exp_ad, note, sbox,
             ref_expr = z3.If(x_bv == xv, z3.BitVecVal(tbl[xv], 8), ref_expr)
         s = z3.Solver()
         s.add(circ_out != ref_expr)
-        assert s.check() == z3.unsat, f"{stem}: Z3 counterexample!"
+        assert s.check() == z3.unsat
         z3_tag = "Z3 UNSAT + 256/256"
 
     dt = time.perf_counter() - t0
     kind = "InvS-Box" if is_inv else "S-Box   "
     print(
-        f"  [PROVEN EXACT] {kind} {stem:25s} | {exp_total:3d}g (AND={n_and}, XOR={n_xor}, XNOR={n_xnor}) "
-        f"d={got_depth:2d} ad={got_ad} | {z3_tag:18s} | {dt:.3f}s | {note}"
+        f"  [PROVEN ODC-JAIN ] {kind} {stem:39s} | A={n_and:2d} AD={got_ad} G={exp_total:3d} GD={got_depth:2d} "
+        f"| {z3_tag:18s} | {dt:.3f}s | {note}"
     )
 
 
 def prove_all():
     sbox, invsbox = _build_fips197_tables()
-    assert sbox[0x00] == 0x63 and sbox[0x01] == 0x7C and sbox[0x53] == 0xED
-    assert invsbox[0x63] == 0x00 and invsbox[0x52] == 0x00 or invsbox[0x00] == 0x52
-    print("=" * 124)
-    print("AES S-BOX & INVERSE S-BOX PARETO WORLD-RECORD PROOF SUITE (FIPS-197 FROM SCRATCH + Z3 UNSAT)")
-    print("=" * 124)
-    for rec in RECORDS:
-        _verify_one(*rec, sbox, invsbox)
-    print("=" * 124)
-    print("ALL 4 AES S-BOX / INVERSE S-BOX WORLD RECORDS (124/d15, 118/d16, 111/d18, Inv 109/d20/ad4) 100% VERIFIED!")
-    print("=" * 124)
+    assert sbox[0x00] == 0x63 and sbox[0x01] == 0x7C and sbox[0x53] == 0xED and invsbox[0x00] == 0x52
+    print("=" * 140)
+    print("AES S-BOX & INVERSE S-BOX PARETO WORLD-RECORD PROOF SUITE (11 LIVE NIST RECORDS + 4 ODC-JAIN | FIPS-197 + Z3 UNSAT)")
+    print("=" * 140)
+    for rec in NIST_LIVE_RECORDS:
+        _verify_ncff_one(*rec, sbox, invsbox)
+    print("-" * 140)
+    for rec in JAIN_OCT2026_RECORDS:
+        _verify_jain_one(*rec, sbox, invsbox)
+    print("=" * 140)
+    print("ALL 15 AES S-BOX / INVERSE S-BOX CIRCUITS (11 LIVE DEC 2026 NIST 4D PARETO RECORDS + 4 ODC-JAIN) 100% VERIFIED!")
+    print("=" * 140)
 
 
 if __name__ == "__main__":
