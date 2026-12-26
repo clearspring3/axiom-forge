@@ -420,18 +420,16 @@ static int build_struct_mm_seed(F3Scheme *s, const char *target, int8_t **T_out)
     }
     for (int a = 0; a < da; a++) for (int b = 0; b < db; b++) for (int c = 0; c < dc; c++) {
         int v = ((T[(a * db + b) * dc + c] % 3) + 3) % 3; if (!v) continue;
+        if (s->R >= MAX_R) continue;
         int r = s->R++;
         s->f[0][r] = f3_set_bit(f3_zero(), a, 1); s->f[1][r] = f3_set_bit(f3_zero(), b, 1); s->f[2][r] = f3_set_bit(f3_zero(), c, 1);
         s->sgn[r] = (v == 1) ? 1 : -1; canon_term(s, r);
     }
     *T_out = T; return 1;
 }
-static int load_f3_json_seed(F3Scheme *s, const char *path) {
-    FILE *f = fopen(path, "r"); if (!f) return 0;
-    fseek(f, 0, SEEK_END); long sz = ftell(f); rewind(f);
-    char *buf = (char *)malloc((size_t)sz + 1); size_t nr = fread(buf, 1, (size_t)sz, f); buf[nr] = 0; fclose(f);
-    char *p = strstr(buf, "\"terms\""); if (!p) { free(buf); return 0; }
-    p = strchr(p, '['); if (p) p++; s->R = 0;
+static int f3_verify(const F3Scheme *s, const int8_t *T);
+static char *parse_f3_terms_array(char *p, F3Scheme *s) {
+    s->R = 0;
     while (p && *p && s->R < MAX_R) {
         while (*p && *p != '[' && *p != ']') p++;
         if (*p != '[') break;
@@ -447,7 +445,35 @@ static int load_f3_json_seed(F3Scheme *s, const char *path) {
         canon_term(s, s->R); if (s->sgn[s->R] != 0) s->R++;
         p = strchr(p, ']'); if (p) p++; p = strchr(p, ']'); if (p) p++;
     }
-    free(buf); return s->R > 0;
+    if (p && *p == ']') p++;
+    return p;
+}
+
+static int load_f3_json_pool(const F3Scheme *tmpl, const char *path, F3Scheme *out, int max_n, const int8_t *T) {
+    FILE *f = fopen(path, "r"); if (!f) return 0;
+    fseek(f, 0, SEEK_END); long sz = ftell(f); rewind(f);
+    char *buf = (char *)malloc((size_t)sz + 1); size_t nr = fread(buf, 1, (size_t)sz, f); buf[nr] = 0; fclose(f);
+    int n = 0;
+    char *p = strstr(buf, "\"terms\"");
+    if (p) {
+        p = strchr(p, '['); if (p) p++;
+        F3Scheme s = *tmpl;
+        parse_f3_terms_array(p, &s);
+        if (s.R > 0 && f3_verify(&s, T) && n < max_n) out[n++] = s;
+    }
+    p = strstr(buf, "\"extra_candidates\"");
+    if (p) {
+        p = strchr(p, '['); if (p) p++;
+        while (p && *p && n < max_n) {
+            while (*p && *p != '[' && *p != ']') p++;
+            if (*p != '[') break;
+            p++;
+            F3Scheme s = *tmpl;
+            p = parse_f3_terms_array(p, &s);
+            if (s.R > 0 && f3_verify(&s, T)) out[n++] = s;
+        }
+    }
+    free(buf); return n;
 }
 static int f3_verify(const F3Scheme *s, const int8_t *T) {
     int da = s->da, db = s->db, dc = s->dc, sz = da * db * dc;
@@ -588,23 +614,33 @@ int main(int argc, char **argv) {
 
     F3Scheme init; int8_t *T = NULL;
     if (!build_struct_mm_seed(&init, target, &T)) { fprintf(stderr, "Bad target %s\n", target); return 1; }
-    if (seed_j) {
-        if (!load_f3_json_seed(&init, seed_j)) { fprintf(stderr, "Failed loading %s\n", seed_j); return 1; }
-    }
-    TurboState *ts0 = (TurboState *)malloc(sizeof(TurboState));
-    ts0->s = init; turbo_rebuild_ht(ts0); turbo_reduce_all(ts0); init = ts0->s;
-    if (!f3_verify(&init, T)) { fprintf(stderr, "Init verification FAILED!\n"); return 1; }
-
     G_CUR_POOL = (F3Scheme *)malloc(MAX_POOL * sizeof(F3Scheme));
     G_NEXT_POOL = (F3Scheme *)malloc(MAX_POOL * sizeof(F3Scheme));
+    TurboState *ts0 = (TurboState *)malloc(sizeof(TurboState));
+    F3Scheme *loaded = (F3Scheme *)malloc(MAX_POOL * sizeof(F3Scheme));
+    int n_loaded = 0;
+    if (seed_j) {
+        n_loaded = load_f3_json_pool(&init, seed_j, loaded, G_POOL_CAP, T);
+        if (n_loaded == 0) { fprintf(stderr, "Failed loading %s\n", seed_j); return 1; }
+        for (int i = 0; i < n_loaded; i++) {
+            ts0->s = loaded[i]; turbo_rebuild_ht(ts0); turbo_reduce_all(ts0); loaded[i] = ts0->s;
+        }
+        init = loaded[0];
+        printf("Loaded %d verified F_3 scheme(s) from %s (R=%d)\n", n_loaded, seed_j, init.R);
+    } else {
+        ts0->s = init; turbo_rebuild_ht(ts0); turbo_reduce_all(ts0); init = ts0->s;
+        loaded[0] = init; n_loaded = 1;
+    }
+    if (!f3_verify(&init, T)) { fprintf(stderr, "Init verification FAILED!\n"); return 1; }
+
     G_T0 = clock();
 
     if (lift_k > 0) {
-        /* Warm-Cloud Saddle Expansion: build G_POOL_CAP diverse schemes at init.R + lift_k! */
+        /* Warm-Cloud Saddle Expansion: scatter G_POOL_CAP diverse schemes across ALL loaded seeds! */
         uint64_t rng = 0x123456789ABCDEFULL ^ (uint64_t)time(NULL);
         G_CUR_N = 0;
         for (int c = 0; c < G_POOL_CAP; c++) {
-            ts0->s = init; turbo_rebuild_ht(ts0);
+            ts0->s = loaded[c % n_loaded]; turbo_rebuild_ht(ts0);
             for (int k = 0; k < lift_k; k++) {
                 turbo_plus(ts0, &rng);
                 for (int w = 0; w < 200; w++) turbo_flip(ts0, &rng);
@@ -615,10 +651,8 @@ int main(int argc, char **argv) {
             }
             G_CUR_POOL[G_CUR_N++] = ts0->s;
         }
-        /* Find modal max rank in cloud */
         int maxR = 0, minR = 999;
         for (int c = 0; c < G_CUR_N; c++) { if (G_CUR_POOL[c].R > maxR) maxR = G_CUR_POOL[c].R; if (G_CUR_POOL[c].R < minR) minR = G_CUR_POOL[c].R; }
-        /* Keep schemes at minR if already improved, else use maxR as starting beam level */
         if (minR < init.R) {
             int keep = 0;
             for (int c = 0; c < G_CUR_N; c++) if (G_CUR_POOL[c].R == minR) G_CUR_POOL[keep++] = G_CUR_POOL[c];
@@ -626,11 +660,13 @@ int main(int argc, char **argv) {
         } else {
             G_LEVEL_R = maxR;
         }
-        printf("Warm-Cloud expanded from R=%d (+%d kicks) -> %d schemes (minR=%d, start level=%d)\n",
-               init.R, lift_k, G_CUR_N, minR, G_LEVEL_R);
+        printf("Warm-Cloud expanded from %d seed(s) at R=%d (+%d kicks) -> %d schemes (minR=%d, start level=%d)\n",
+               n_loaded, init.R, lift_k, G_CUR_N, minR, G_LEVEL_R);
     } else {
-        G_CUR_POOL[0] = init; G_CUR_N = 1; G_LEVEL_R = init.R;
+        for (int i = 0; i < n_loaded; i++) G_CUR_POOL[i] = loaded[i];
+        G_CUR_N = n_loaded; G_LEVEL_R = init.R;
     }
+    free(loaded);
     free(ts0);
 
     printf("================================================================================\n");
@@ -724,7 +760,7 @@ int main(int argc, char **argv) {
     if (ok) {
         FILE *f = fopen(out_path, "w");
         if (f) {
-            int n_extra = (best_pool_n - 1 < 32) ? (best_pool_n - 1) : 32;
+            int n_extra = (best_pool_n - 1 < 64) ? (best_pool_n - 1) : 64;
             fprintf(f, "{\n  \"target\": \"%s\",\n  \"field\": \"F_3\",\n  \"da\": %d, \"db\": %d, \"dc\": %d,\n  \"rank\": %d,\n  \"adds\": %d,\n  \"terms\": [\n",
                     target, best.da, best.db, best.dc, best.R, best_add);
             for (int r = 0; r < best.R; r++) {

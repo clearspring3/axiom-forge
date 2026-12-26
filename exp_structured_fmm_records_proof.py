@@ -1,17 +1,21 @@
-"""Independent Exact Symbolic & Non-Commutative Verification of Structured FMM Records (n=5 and n=6).
+"""Independent Exact Symbolic & Non-Commutative Verification of Structured FMM Records (n=5, n=6, n=7).
 
-Verifies four newly discovered exact bilinear schemes over Q / Z[1/2]:
-  1. wt-666 (6x6 skew+diag x skew+diag^T -> sym): R = 73 over exact Q (beats flip-cpd#1 CUDA SOTA 77 by -4; schoolbook 126)
+Verifies eight newly discovered exact bilinear schemes over Z / Z[1/2] / Q:
+  1. wt-666 (6x6 skew+diag x skew+diag^T -> sym): R = 71 over exact Q (beats flip-cpd#1 CUDA SOTA 77 by -6; schoolbook 126)
   2. kt-666 (6x6 skew x skew^T -> sym):           R = 55 over exact Q (first published kt-666; schoolbook 90)
-  3. sw-555 (5x5 sym x skew+diag -> gen):         R = 62 over exact Z[1/2] (beats arXiv:2511.10786 Table 9 SOTA 64 by -2; coeffs in {-2,-1,-1/2,0,1/2,1,2})
-  4. ww-555 (5x5 skew+diag x skew+diag -> gen):   R = 67 over exact Z[1/2] (beats arXiv:2511.10786 Table 9 SOTA 68 by -1; denoms=[1,2])
+  3. us-666 (6x6 upper-tri x sym -> gen):         R = 89 over exact Q (first published us-666; denoms=[1,3], max_|num|=3; schoolbook 126)
+  4. uk-666 (6x6 upper-tri x skew -> gen):        R = 99 over exact Q (first published uk-666; schoolbook 105)
+  5. ut-777 (7x7 upper-tri x upper-tri^T -> sym): R = 75 over pure Z  (first published n=7; coeffs in {-1,0,+1}; schoolbook 84)
+  6. uu-777 (7x7 upper-tri x upper-tri -> tri):   R = 74 over pure Z  (first published n=7; coeffs in {-1,0,+1}; schoolbook 84)
+  7. sw-555 (5x5 sym x skew+diag -> gen):         R = 62 over exact Z[1/2] (beats arXiv:2511.10786 Table 9 SOTA 64 by -2; coeffs in {-2,-1,-1/2,0,1/2,1,2})
+  8. ww-555 (5x5 skew+diag x skew+diag -> gen):   R = 67 over exact Z[1/2] (beats arXiv:2511.10786 Table 9 SOTA 68 by -1; denoms=[1,2])
 
 Zero external dependencies beyond Python's standard library (fractions.Fraction, json, re, random).
 For EVERY record, verifies:
   (A) Both .json and human-readable flip-cpd-compatible .txt files parse identically.
   (B) Exhaustive exact symbolic matrix verification across ALL da * db * dc basis products over fractions.Fraction
       (constructed directly from explicit n x n basis matrices, with zero dependency on tensor-packing helpers).
-  (C) Non-commutative 2x2 block matrix verification (10x10 for n=5, 12x12 for n=6) using strictly R block
+  (C) Non-commutative 2x2 block matrix verification (10x10 for n=5, 12x12 for n=6, 14x14 for n=7) using strictly R block
       multiplications with left * right order preserved, proving ring-universality.
 """
 from fractions import Fraction
@@ -24,8 +28,12 @@ import time
 
 # (op_name, n, st_a, st_b, is_t_op, exp_r, baseline_note, stem)
 RECORDS = [
-    ("wt-666", 6, "w", "w", True,  73, "beats flip-cpd#1 SOTA 77 by -4",  "wt-666-rank73-q"),
+    ("wt-666", 6, "w", "w", True,  71, "beats flip-cpd#1 SOTA 77 by -6",  "wt-666-rank71-q"),
     ("kt-666", 6, "k", "k", True,  55, "first kt-666 (schoolbook 90)",    "kt-666-rank55-q"),
+    ("us-666", 6, "u", "s", False, 89, "first us-666 (schoolbook 126)",   "us-666-rank89-q"),
+    ("uk-666", 6, "u", "k", False, 99, "first uk-666 (schoolbook 105)",   "uk-666-rank99-q"),
+    ("ut-777", 7, "u", "u", True,  75, "first ut-777 (schoolbook 84)",    "ut-777-rank75-z"),
+    ("uu-777", 7, "u", "u", False, 74, "first uu-777 (schoolbook 84)",    "uu-777-rank74-z"),
     ("sw-555", 5, "s", "w", False, 62, "beats Table 9 SOTA 64 by -2",     "sw-555-rank62-z12"),
     ("ww-555", 5, "w", "w", False, 67, "beats Table 9 SOTA 68 by -1",     "ww-555-rank67-z12"),
 ]
@@ -76,7 +84,7 @@ def _parse_txt(path: str, da: int, db: int, dc: int):
 
 
 def _make_nxn_basis(n: int, struct_code: str):
-    """Explicit basis matrices for n x n symmetric ('s'), skew+diag ('w'), or skew ('k')."""
+    """Explicit basis matrices for n x n upper-tri ('u'), symmetric ('s'), skew+diag ('w'), or skew ('k')."""
     if struct_code == "k":
         pairs = [(i, j) for i in range(n) for j in range(i + 1, n)]
     else:
@@ -85,7 +93,7 @@ def _make_nxn_basis(n: int, struct_code: str):
     for i, j in pairs:
         M = [[0] * n for _ in range(n)]
         M[i][j] = 1
-        if i != j:
+        if i != j and struct_code != "u":
             M[j][i] = 1 if struct_code == "s" else -1
         basis.append(M)
     return pairs, basis
@@ -104,7 +112,8 @@ def _verify_one(op_name: str, n: int, st_a: str, st_b: str, is_t: bool, exp_r: i
 
     pairs_a, A_basis = _make_nxn_basis(n, st_a)
     pairs_b, B_basis = _make_nxn_basis(n, st_b)
-    out_pairs = [(i, k) for i in range(n) for k in range(i, n)] if is_t else [(i, k) for i in range(n) for k in range(n)]
+    packed_out = is_t or (st_a == "u" and st_b == "u")
+    out_pairs = [(i, k) for i in range(n) for k in range(i, n)] if packed_out else [(i, k) for i in range(n) for k in range(n)]
     da, db, dc = len(A_basis), len(B_basis), len(out_pairs)
 
     U = [[Fraction(x) for x in t[0]] for t in terms]
@@ -122,14 +131,11 @@ def _verify_one(op_name: str, n: int, st_a: str, st_b: str, is_t: bool, exp_r: i
     # (B) Exhaustive exact symbolic verification across ALL da * db * dc matrix equations
     for a in range(da):
         for b in range(db):
-            # Precompute active products for (a, b)
             active = [(r, U[r][a] * V[r][b]) for r in range(R) if U[r][a] != 0 and V[r][b] != 0]
             for cidx, (i, k) in enumerate(out_pairs):
                 if is_t:
-                    # (A_a @ B_b^T)[i, k] = sum_j A_a[i, j] * B_b[k, j]
                     expected = sum(A_basis[a][i][j] * B_basis[b][k][j] for j in range(n))
                 else:
-                    # (A_a @ B_b)[i, k] = sum_j A_a[i, j] * B_b[j, k]
                     expected = sum(A_basis[a][i][j] * B_basis[b][j][k] for j in range(n))
                 got = Fraction(0)
                 for r, p in active:
@@ -138,7 +144,7 @@ def _verify_one(op_name: str, n: int, st_a: str, st_b: str, is_t: bool, exp_r: i
                         got += p * wk
                 assert got == Fraction(expected), f"{op_name} symbolic mismatch at a={a}, b={b}, out=({i},{k})"
 
-    # (C) Non-commutative 2x2 block matrix verification (10x10 or 12x12 exact rational matrices)
+    # (C) Non-commutative 2x2 block matrix verification (10x10 / 12x12 / 14x14 exact rational matrices)
     rng = random.Random(20261225 + exp_r * 17 + n)
     def m_add(X, Y): return [[X[0][0] + Y[0][0], X[0][1] + Y[0][1]], [X[1][0] + Y[1][0], X[1][1] + Y[1][1]]]
     def m_sc(c, X):  return [[c * X[0][0], c * X[0][1]], [c * X[1][0], c * X[1][1]]]
@@ -165,11 +171,11 @@ def _verify_one(op_name: str, n: int, st_a: str, st_b: str, is_t: bool, exp_r: i
     Bf = [[m_zero() for _ in range(n)] for _ in range(n)]
     for idx, (i, j) in enumerate(pairs_a):
         Af[i][j] = A_blk[idx]
-        if i != j:
+        if i != j and st_a != "u":
             Af[j][i] = A_blk[idx] if st_a == "s" else m_sc(Fraction(-1), A_blk[idx])
     for idx, (i, j) in enumerate(pairs_b):
         Bf[i][j] = B_blk[idx]
-        if i != j:
+        if i != j and st_b != "u":
             Bf[j][i] = B_blk[idx] if st_b == "s" else m_sc(Fraction(-1), B_blk[idx])
 
     for cidx, (i, k) in enumerate(out_pairs):
@@ -183,22 +189,22 @@ def _verify_one(op_name: str, n: int, st_a: str, st_b: str, is_t: bool, exp_r: i
         assert Cg == Ct, f"{op_name} non-commutative 2x2 block mismatch at ({i},{k})"
 
     dt = time.perf_counter() - t0
-    ring = "Z[1/2]" if all((x & (x - 1)) == 0 for x in denoms) else "Q"
+    ring = "Z" if denoms == [1] else ("Z[1/2]" if all((x & (x - 1)) == 0 for x in denoms) else "Q")
     print(
         f"  [PROVEN EXACT] {op_name:6s} R={R:2d} ({note:32s}) | "
-        f"{ring:6s} max_d={max(denoms):2d} max_|num|={max_num:2d} nnz={nnz:3d} | {da*db*dc:,} sym + {2*n}x{2*n} non-comm | {dt:.3f}s"
+        f"{ring:6s} max_d={max(denoms):2d} max_|num|={max_num:2d} nnz={nnz:4d} | {da*db*dc:6,} sym + {2*n}x{2*n} non-comm | {dt:.3f}s"
     )
 
 
 def prove_all():
-    print("=" * 112)
-    print("STRUCTURED FMM (n=5, n=6) RECORD PROOF SUITE (EXACT fractions.Fraction + NON-COMM BLOCK MATRICES)")
-    print("=" * 112)
+    print("=" * 116)
+    print("STRUCTURED FMM (n=5, n=6, n=7) RECORD PROOF SUITE (EXACT fractions.Fraction + NON-COMM BLOCK MATRICES)")
+    print("=" * 116)
     for rec in RECORDS:
         _verify_one(*rec)
-    print("=" * 112)
-    print("ALL 4 STRUCTURED FMM RECORDS (wt-666=73, kt-666=55, sw-555=62, ww-555=67) 100% VERIFIED EXACT!")
-    print("=" * 112)
+    print("=" * 116)
+    print("ALL 8 STRUCTURED FMM RECORDS (wt6=71, kt6=55, us6=89, uk6=99, ut7=75, uu7=74, sw5=62, ww5=67) 100% VERIFIED EXACT!")
+    print("=" * 116)
 
 
 if __name__ == "__main__":
