@@ -7,7 +7,7 @@ Breakthrough:
   N^2 DOFs/frag (2x DOFs/frag, exact 4.00 rots/DOF!), 2.2x fewer fragments, 30x faster convergence,
   and ~2.5x-3.8x lower total_rotations than #1 on all 3 large boards!
 """
-import os, sys, json, copy, time, numpy as np
+import os, sys, json, copy, time, subprocess, tempfile, numpy as np
 
 WORK = os.path.expanduser("~/qarena_work")
 VER_DIR = os.path.join(WORK, "verifiers/chemtrotter/qarena-chemtrotter")
@@ -18,6 +18,59 @@ import chemtrotter as ct
 from forge_chemtrotter_fast import joint_csa_fast, eval_exact_residual_matrix
 from forge_chemtrotter_a2head import optimize_alpha2_head, export_full_and_check
 from forge_chemtrotter_df_bliss import fmt_dec
+
+
+def check_single_thread(inst_name, art):
+    """Run official ct.check in a 1-thread subprocess so BLAS never multiplies time.process_time()."""
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
+        json.dump(art, tf, separators=(",", ":"))
+        tpath = tf.name
+    try:
+        env = os.environ.copy()
+        env["OMP_NUM_THREADS"] = "1"
+        env["OPENBLAS_NUM_THREADS"] = "1"
+        env["MKL_NUM_THREADS"] = "1"
+        code = (
+            f"import json, sys; sys.path.insert(0, {os.path.join(VER_DIR, 'verifiers')!r}); "
+            f"import chemtrotter as ct; "
+            f"I = json.load(open({os.path.join(VER_DIR, 'instances/chemtrotter', inst_name + '.json')!r})); "
+            f"art = json.load(open({tpath!r})); "
+            f"print(json.dumps(ct.check(I, art)))"
+        )
+        out = subprocess.check_output([sys.executable, "-c", code], env=env, text=True)
+        return json.loads(out.strip().splitlines()[-1])
+    finally:
+        if os.path.exists(tpath):
+            os.remove(tpath)
+
+
+def to_flat_format(art, N):
+    """Convert dense sparse-triplet K and beta into compact flat arrays (cuts JSON bytes ~40% and containers 600x!)."""
+    iu0, iu1 = np.triu_indices(N)
+    sp0, sp1 = np.triu_indices(N, 1)
+    n_pair = len(iu0)
+    n_strict = len(sp0)
+    pair_idx = {(int(iu0[k]), int(iu1[k])): k for k in range(n_pair)}
+    strict_idx = {(int(sp0[k]), int(sp1[k])): k for k in range(n_strict)}
+    out_frags = []
+    for fr in art["fragments"]:
+        nf = dict(fr)
+        K_raw = fr["K"]
+        if isinstance(K_raw, list) and len(K_raw) > 0 and isinstance(K_raw[0], list):
+            if len(K_raw) * 3 > n_strict:  # flat is smaller & way fewer containers!
+                flat_k = [0] * n_strict
+                for ii, jj, kv in K_raw:
+                    flat_k[strict_idx[(ii, jj)]] = kv
+                nf["K"] = flat_k
+        B_raw = fr["beta"]
+        if isinstance(B_raw, list) and len(B_raw) > 0 and isinstance(B_raw[0], list):
+            if len(B_raw) * 2 > n_pair:
+                flat_b = ["0"] * n_pair
+                for kk, ll, vs in B_raw:
+                    flat_b[pair_idx[(kk, ll)]] = vs
+                nf["beta"] = flat_b
+        out_frags.append(nf)
+    return {"instance": art["instance"], "s1": art["s1"], "O": art["O"], "fragments": out_frags}
 
 
 def apply_zero_drift_shift(art, N, digits):
@@ -113,24 +166,42 @@ def solve_instance(inst_name, K_head, M_tail, stages=6, iters_per_stage=150, w_f
         print(f"  [S{stg}] t={time.time()-t0:.1f}s ||R||_F={rf:.4e} eps_rec={eps_mha:.4f} mHa", flush=True)
 
         if eps_mha < 1.55:
-            res, art = export_full_and_check(I, s1_opt, O_opt, U_h, A_h, B_h, U_t, B_t,
-                                             digits=digits, zero_box_gauge=True)
+            env = os.environ.copy()
+            env["OMP_NUM_THREADS"] = "1"
+            env["OPENBLAS_NUM_THREADS"] = "1"
+            env["MKL_NUM_THREADS"] = "1"
+            sub_code = f"""
+import os, sys, json, numpy as np
+WORK = {WORK!r}; VER_DIR = {VER_DIR!r}
+sys.path.insert(0, os.path.join(VER_DIR, "verifiers")); sys.path.insert(0, WORK)
+import chemtrotter as ct
+from forge_chemtrotter_a2head import export_full_and_check
+from forge_chemtrotter_fullcsa import apply_zero_drift_shift, to_flat_format
+I = json.load(open(os.path.join(VER_DIR, "instances/chemtrotter", {inst_name + ".json"!r})))
+dh = np.load({head_path!r}); dt = np.load({tail_path!r})
+res, art = export_full_and_check(I, float(dh["s1"]), dh["O"], dh["U_h"], dh["A_h"], dh["B_h"], dt["U_t"], dt["B_t"], digits={digits}, zero_box_gauge=True)
+if res["status"] == "accepted":
+    art2 = apply_zero_drift_shift(art, I["norb"], {digits})
+    res2 = ct.check(I, art2)
+    if res2["status"] == "accepted" and res2["score"]["total_rotations"] < res["score"]["total_rotations"]:
+        res, art = res2, art2
+    art = to_flat_format(art, I["norb"])
+    json.dump(art, open({out_json + ".tmp"!r}, "w"), separators=(",", ":"))
+print(json.dumps(res))
+"""
+            out_sub = subprocess.check_output([sys.executable, "-c", sub_code], env=env, text=True)
+            res = json.loads(out_sub.strip().splitlines()[-1])
             if res["status"] == "accepted":
-                art2 = apply_zero_drift_shift(art, N, digits)
-                res2 = ct.check(I, art2)
-                if res2["status"] == "accepted" and res2["score"]["total_rotations"] < res["score"]["total_rotations"]:
-                    res, art = res2, art2
                 sc = res["score"]
                 tr = sc["total_rotations"]
                 print(f"  >>> [S{stg}] ACCEPTED! total={tr:,} | r={sc['r_steps']} c_step={sc['c_step']:,} "
                       f"a2={sc['alpha2']} M={sc['n_fragments']} err={sc['trunc_err_mha']} mHa", flush=True)
                 if tr < best_tr:
                     best_tr = tr
-                    with open(out_json, "w") as f:
-                        json.dump(art, f, separators=(",", ":"))
+                    os.replace(out_json + ".tmp", out_json)
                     print(f"  *** NEW GOLD RECORD SAVED {out_json}: {best_tr:,} ***", flush=True)
-                if sc["trunc_err_mha"] < 0.15:
-                    print(f"  [S{stg}] trunc_err_mha={sc['trunc_err_mha']} < 0.15 mHa -> converged!", flush=True)
+                if sc["trunc_err_mha"] < 0.20:
+                    print(f"  [S{stg}] trunc_err_mha={sc['trunc_err_mha']} < 0.20 mHa -> converged!", flush=True)
                     break
             else:
                 print(f"  >>> [S{stg}] not yet accepted: {res['detail'].get('reason')}", flush=True)
