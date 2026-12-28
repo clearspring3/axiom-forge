@@ -5,7 +5,8 @@
     python3 qarena_kit.py check <board> <instance> <file>    # official local verify + compare with live #1
     python3 qarena_kit.py submit <board> <instance> <file> [note]   # verify, re-check live #1, respect limits, submit, poll
 
-Limits enforced client-side (server is authoritative): 3 per board per UTC day, 5 per board per rolling 7 days.
+Limits (server is authoritative, see each Rules tab): small problems 3/day; medium 5 per 7 days; large 3 per 7 days and 3/day;
+decoding boards 15/day. The client applies 3/day and 5/7 days as a conservative default.
 Scores are compared exactly: hexfrac {"num","den"} values become Fractions; the board's "order" gives keys and directions.
 """
 import datetime, glob, json, os, subprocess, sys, time, urllib.error, urllib.request
@@ -57,26 +58,11 @@ def leaderboard(board, inst):
 
 
 def my_submissions(board, since_days=8):
-    """Our submissions on a board, newest first, scanning submission numbers downward."""
-    lbs = [leaderboard(board, i) for i in boards()[board]["instances"][:1]]
-    hi = max([x["number"] for lb in lbs for x in lb.get("record_progression", []) + lb.get("best_per_user", [])] + [1])
+    """Our submissions on a board (newest first), from GET /api/v0/mine (last 200 across problems)."""
     cutoff = (datetime.datetime.utcnow() - datetime.timedelta(days=since_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    out, miss, n = [], 0, hi + 60
-    while n > 0 and miss < 60:
-        try:
-            s = get(f"submission/{board}/{n}", timeout=20)
-        except Exception:
-            s = None
-        if s and "user" in s:
-            miss = 0
-            if s["created"] < cutoff:
-                break
-            if s["user"] == USER:
-                out.append(s)
-        else:
-            miss += 1
-        n -= 1
-    return out
+    mine = get("mine")
+    rows = mine if isinstance(mine, list) else mine.get("submissions", mine.get("results", []))
+    return [s for s in rows if s.get("board") == board and s.get("created", "") >= cutoff]
 
 
 def slots(board):
